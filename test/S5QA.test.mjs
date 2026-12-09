@@ -722,21 +722,21 @@ describe('S5 QA parity vs 1.4.0 (' + BASE14 + ')', () => {
         assert.strictEqual(baseErr, null, 'git show ' + BASE14 + ' failed: ' + (baseErr && baseErr.message));
     });
 
-    it('the surface is additive: exactly select + nextSubset + nextCombination (1.5.0) and the FastBit1024 1.6.0 G1 + L2 + L3 members (prevSetBit, intersectionSize, unionSize, differenceSize, addRange, removeRange) are new', () => {
+    it('the surface is additive: exactly select + nextSubset + nextCombination (1.5.0) and the FastBit1024 1.6.0 G1 + L2 + L3 members (prevSetBit, intersectionSize, unionSize, differenceSize, addRange, removeRange) + the 1.8.0 word ops (FastBit32 xor / invert / symmetricDifferenceSize, FastBit1024 symmetricDifferenceSize) are new', () => {
         assert.ok(OLD14);
         // 1.7.0 adds exactly one export, FastBit64 (R-8); the list stays exact.
         assert.deepStrictEqual(Object.keys(NEW).sort(), [...Object.keys(OLD14), 'FastBit64'].sort());
         const diff = (a, b) => a.filter((n) => !b.includes(n)).sort();
         const np = ownMethods(NEW.FastBit32.prototype), op = ownMethods(OLD14.FastBit32.prototype);
         assert.deepStrictEqual(diff(op, np), []);
-        assert.deepStrictEqual(diff(np, op), ['select']);
+        assert.deepStrictEqual(diff(np, op), ['invert', 'select', 'symmetricDifferenceSize', 'xor']); // 1.8.0 word ops
         const ns = Object.getOwnPropertyNames(NEW.FastBit32), os = Object.getOwnPropertyNames(OLD14.FastBit32);
         assert.deepStrictEqual(diff(os, ns), []);
         assert.deepStrictEqual(diff(ns, os), ['nextCombination', 'nextSubset']);
         // FastBit1024 is additive (exact lists); L2 / L3 extend these lists (C-13).
         const n1p = ownMethods(NEW.FastBit1024.prototype), o1p = ownMethods(OLD14.FastBit1024.prototype);
         assert.deepStrictEqual(diff(o1p, n1p), []);
-        assert.deepStrictEqual(diff(n1p, o1p), ['addRange', 'clone', 'copy', 'differenceSize', 'equals', 'intersectionSize', 'loadFrom', 'prevSetBit', 'removeRange', 'saveInto', 'serialize', 'unionSize']);
+        assert.deepStrictEqual(diff(n1p, o1p), ['addRange', 'clone', 'copy', 'differenceSize', 'equals', 'intersectionSize', 'loadFrom', 'prevSetBit', 'removeRange', 'saveInto', 'serialize', 'symmetricDifferenceSize', 'unionSize']);
         const n1s = Object.getOwnPropertyNames(NEW.FastBit1024), o1s = Object.getOwnPropertyNames(OLD14.FastBit1024);
         assert.deepStrictEqual(diff(o1s, n1s), []);
         assert.deepStrictEqual(diff(n1s, o1s), ['deserialize']);

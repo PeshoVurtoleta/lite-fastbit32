@@ -44,11 +44,12 @@ function checkMaskOps(dts) {
     assert.deepStrictEqual(got, [
         'countMasked(mask: number)', 'difference(mask: number)', 'hasAll(mask: number)',
         'hasAny(mask: number)', 'hasNone(mask: number)', 'intersect(mask: number)',
-        'isSubsetOf(mask: number)', 'nextSubset(mask: number)', 'union(mask: number)'
+        'isSubsetOf(mask: number)', 'nextSubset(mask: number)', 'symmetricDifferenceSize(mask: number)',
+        'union(mask: number)', 'xor(mask: number)'
     ]);
-    // An ADDED overload / property form of any of the 9 (e.g. `hasNone(m: any)`) widens the type: one member each.
+    // An ADDED overload / property form of any of the 11 (e.g. `hasNone(m: any)`) widens the type: one member each.
     const all = code(fb32Block(dts));
-    for (const n of ['hasAll', 'hasAny', 'hasNone', 'union', 'difference', 'intersect', 'countMasked', 'isSubsetOf', 'nextSubset']) {
+    for (const n of ['hasAll', 'hasAny', 'hasNone', 'union', 'difference', 'intersect', 'countMasked', 'isSubsetOf', 'nextSubset', 'xor', 'symmetricDifferenceSize']) {
         assert.strictEqual(all.filter((l) => new RegExp('^\\s+(?:static\\s+)?(?:readonly\\s+)?' + n + '\\s*[?(<:]').test(l)).length, 1, 'one ' + n + ' overload');
     }
     assert.ok(!/^\s*(?:export\s+)?(?:declare\s+)?(?:interface|namespace)\s+FastBit32\b/m.test(dts), 'no FastBit32 declaration merge');
@@ -103,7 +104,7 @@ function checkAnchors(testd, tsconfig) {
 }
 
 describe('AF-2 qa seam: every runtime-pinned U-1 op family has a type that rejects a set object / undefined', () => {
-    it('FastBit32 mask params: exactly the 9 AF2Pins mask ops, each `mask: number`', () => checkMaskOps(DTS));
+    it('FastBit32 mask params: exactly the 9 AF2Pins mask ops + 1.8.0 xor / symmetricDifferenceSize (11), each `mask: number`', () => checkMaskOps(DTS));
     it('FastBit32 equals / copy take `FastBit32`, fromArray takes `number[]` (one overload each)', () => checkSetParams(DTS));
     it('the 7 free iterators: every mask slot is `FastBit32` (same text as the tsc forEachArray row)', () => checkIterators(DTS));
     it('anchors: af2.test-d.ts tsc rows for each type text, compiled strict', () => checkAnchors(TESTD, TSCONFIG));

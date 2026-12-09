@@ -15,6 +15,9 @@
 // AF-1 re-pin (U-2 / U-3 / U-10+U-8 / U-5): row 7 compares the tree prefix with the base
 // patched by the four test/fixtures/af1-patches.mjs entries (count-checked: each `from`
 // exactly once, row 7a0); after patching, still exactly VERSION + highest differ.
+// WO re-pin (1.8.0 word ops, PLAN-wo-G1 TASK 4): row 7 also applies the two
+// test/fixtures/wo-patches.mjs INSERTIONS after AF-1 (row 7a0-WO: each `from` once and `to` zero
+// times in the base, `to` once in the tree prefix); still exactly VERSION + highest differ.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -22,6 +25,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as NEW from '../FastBit32.js';
 import { AF1_PATCHES, applyExact, countOf } from './fixtures/af1-patches.mjs';
+import { WO_FB32, WO_FB1024 } from './fixtures/wo-patches.mjs';
 
 const BASE = '9f57c7c';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
@@ -116,6 +120,7 @@ test('B3 row 6: source pin -- highest() text, new and old', () => {
 });
 
 const MARK64 = '// -- FastBit64 --';
+const WO = [WO_FB32, WO_FB1024];
 test('B3 row 7a0: AF-1: every af1-patches from occurs once in the base; every to once (from zero times) in the tree prefix', () => {
     const at = headSrc.indexOf(MARK64), hp = headSrc.slice(0, at);
     assert.ok(at > 0, 'FastBit64 marker missing');
@@ -128,10 +133,22 @@ test('B3 row 7a0: AF-1: every af1-patches from occurs once in the base; every to
     }
 });
 
+test('B3 row 7a0-WO: every wo-patches from occurs once (to zero times) in the base; every to once in the tree prefix', () => {
+    const at = headSrc.indexOf(MARK64), hp = headSrc.slice(0, at);
+    assert.ok(at > 0, 'FastBit64 marker missing');
+    assert.strictEqual(WO.length, 2);
+    for (const [from, to, why] of WO) {
+        assert.ok(to.startsWith(from) && to.length > from.length, 'to = from + block -- ' + why);
+        assert.strictEqual(countOf(baseSrc, from), 1, 'base: from x1 -- ' + why);
+        assert.strictEqual(countOf(baseSrc, to), 0, 'base: to x0 -- ' + why);
+        assert.strictEqual(countOf(hp, to), 1, 'tree prefix: to x1 -- ' + why);
+    }
+});
+
 test('B3 row 7: the base and the text before the FastBit64 marker differ in exactly two lines (VERSION, highest)', () => {
     const at = headSrc.indexOf(MARK64);
     assert.ok(at > 0 && headSrc.indexOf(MARK64, at + 1) === -1, 'FastBit64 marker must occur exactly once');
-    const a = applyExact(baseSrc, AF1_PATCHES).split('\n'), b = headSrc.slice(0, at).split('\n'); // AF-1 re-pin
+    const a = applyExact(applyExact(baseSrc, AF1_PATCHES), WO).split('\n'), b = headSrc.slice(0, at).split('\n'); // AF-1 + WO re-pin
     assert.equal(a.length, b.length, 'line count');
     const d = [];
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d.push(i);

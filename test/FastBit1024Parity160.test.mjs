@@ -19,6 +19,11 @@
 // the 1.6.1 T6-FIX2 (highest() `| 0`, never boxes) and the two AF-1 edits that fall in this suite's scope
 // (test/fixtures/af1-patches.mjs: U-2 header :8, U-3 countRange :205; the AF-1 acquire JSDoc / saveInto edits are
 // past the FastBit1024 marker and outside 1.5.0's member set). (a) applies them count-checked (each `from` exactly once).
+// WO re-pin (1.8.0 word ops, PLAN-wo-G1 TASK 4): the FastBit32 INSERTION from test/fixtures/wo-patches.mjs
+// (xor / invert / symmetricDifferenceSize after intersect) is applied after PATCHES to (a) and (b); WO_FB1024
+// is past the FastBit1024 marker and patches no 1.5.0 member. Kept out of PATCHES (its a0 loop asserts
+// "from x0 in the head"; an insertion keeps `from`): row (a0-WO) checks `from` once, `to` zero times in the
+// base prefix and `to` once in the head prefix. (c2) counts FastBit1024 symmetricDifferenceSize as the 15th added.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -26,6 +31,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as NEW from '../FastBit32.js';
 import { AF1_HEADER, AF1_COUNTRANGE, applyExact, applyAtMostOnce } from './fixtures/af1-patches.mjs';
+import { WO_FB32 } from './fixtures/wo-patches.mjs';
 
 const ROOT = new URL('../', import.meta.url);
 const BASE = 'cd49e4d';
@@ -41,7 +47,8 @@ const headSrc = readFileSync(new URL('../FastBit32.js', import.meta.url), 'utf8'
 const norm = (s) => s.replace(/export const VERSION = '[^']*';/, 'export const VERSION = X;');
 const PATCHES = [['return 31 - Math.clz32(this.value);', 'return 31 - Math.clz32(this.value | 0);', '1.6.1 T6-FIX2: highest() never boxes (HighestParity161.test.mjs proves identical results)'],
     AF1_HEADER, AF1_COUNTRANGE];   // AF-1 re-pin (U-2, U-3): AF1Parity.test.mjs proves countRange results identical
-const patched = (text) => applyAtMostOnce(text, PATCHES);
+const WO = [WO_FB32];   // WO re-pin: FastBit32 word ops only (the prefix ends at the FastBit1024 marker)
+const patched = (text) => applyAtMostOnce(applyAtMostOnce(text, PATCHES), WO);
 const SKIP = new Set(['FastBit1024.hasAll', 'FastBit1024.hasAny']);
 
 function kind(d) {
@@ -81,11 +88,22 @@ describe('FastBit1024 1.5.0 -> tree parity (base ' + BASE + ')', () => {
         }
     });
 
+    it('(a0-WO) the wo-patches FastBit32 from occurs once (to zero times) in the base prefix; to once in the head prefix', () => {
+        const bp = baseSrc.slice(0, baseSrc.indexOf(MARK)), hp = headSrc.slice(0, headSrc.indexOf(MARK));
+        assert.strictEqual(WO.length, 1);
+        for (const [from, to, why] of WO) {
+            assert.ok(to.startsWith(from) && to.length > from.length, 'to = from + block -- ' + why);
+            assert.strictEqual(bp.split(from).length - 1, 1, 'base: from x1 -- ' + why);
+            assert.strictEqual(bp.split(to).length - 1, 0, 'base: to x0 -- ' + why);
+            assert.strictEqual(hp.split(to).length - 1, 1, 'head: to x1 -- ' + why);
+        }
+    });
+
     it('(a) bytes before the FastBit1024 marker are equal (VERSION line normalized)', () => {
         const bi = baseSrc.indexOf(MARK), hi = headSrc.indexOf(MARK);
         assert.ok(bi > 0 && hi > 0);
         assert.strictEqual(headSrc.indexOf(MARK, hi + 1), -1);
-        assert.strictEqual(norm(headSrc.slice(0, hi)), norm(applyExact(baseSrc.slice(0, bi), PATCHES)));
+        assert.strictEqual(norm(headSrc.slice(0, hi)), norm(applyExact(applyExact(baseSrc.slice(0, bi), PATCHES), WO)));   // + WO re-pin
     });
 
     it('(b) Function#toString equal for every 1.5.0 export and member except hasAll / hasAny', () => {
@@ -140,19 +158,21 @@ describe('FastBit1024 1.5.0 -> tree parity (base ' + BASE + ')', () => {
     });
 
     // HEAD-only: the 1.6.0 L1 + L2 members (SPEC: PROPOSAL s1 + C-13); fails on the 1.5.0 build.
-    it('(c2) HEAD-only: the 14 L1 + L2 + L3 members exist with the spec kind and arity', () => {
+    it('(c2) HEAD-only: the 15 L1 + L2 + L3 + WO members exist with the spec kind and arity', () => {
         const nm = members(NEW, 'FastBit1024');
         assert.strictEqual(kind(nm.get('p:imageLength')), 'accessor:get');
         assert.strictEqual(nm.get('p:imageLength').set, undefined);
         const want = { 'p:saveInto': 1, 'p:loadFrom': 1, 'p:serialize': 0, 'p:copy': 1, 'p:clone': 0, 'p:equals': 1, 's:deserialize': 1,
-            'p:prevSetBit': 1, 'p:intersectionSize': 1, 'p:unionSize': 1, 'p:differenceSize': 1, 'p:addRange': 2, 'p:removeRange': 2 };
+            'p:prevSetBit': 1, 'p:intersectionSize': 1, 'p:unionSize': 1, 'p:differenceSize': 1, 'p:addRange': 2, 'p:removeRange': 2,
+            'p:symmetricDifferenceSize': 1 };
         for (const [k, len] of Object.entries(want)) {
             assert.strictEqual(kind(nm.get(k)), 'method', k);
             assert.strictEqual(nm.get(k).value.length, len, k);
         }
-        // exactly these were added to FastBit1024 so far: eight in L1, four in L2, two in L3
+        // exactly these were added to FastBit1024 so far: eight in L1, four in L2, two in L3, one in WO (1.8.0)
         const added = [...nm.keys()].filter((k) => !members(OLD, 'FastBit1024').has(k)).sort();
-        assert.deepStrictEqual(added, ['p:clone', 'p:copy', 'p:differenceSize', 'p:equals', 'p:imageLength', 'p:intersectionSize', 'p:loadFrom', 'p:prevSetBit', 'p:saveInto', 'p:removeRange', 'p:serialize', 'p:unionSize', 's:deserialize', 'p:addRange'].sort());
+        assert.deepStrictEqual(added, ['p:clone', 'p:copy', 'p:differenceSize', 'p:equals', 'p:imageLength', 'p:intersectionSize', 'p:loadFrom', 'p:prevSetBit', 'p:saveInto', 'p:removeRange', 'p:serialize', 'p:unionSize', 's:deserialize', 'p:addRange',
+            'p:symmetricDifferenceSize'].sort());
     });
 });
 

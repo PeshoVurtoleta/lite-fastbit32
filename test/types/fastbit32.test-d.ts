@@ -42,6 +42,10 @@ const none: boolean = fb.hasNone(5);
 const n1: number = fb.count();
 const n2: number = fb.countMasked(5);
 const n3: number = fb.countRange(0, 31);
+// 1.8.0 word ops (FastBit32): xor / invert chain, the count returns number.
+const woChain: FastBit32 = fb.xor(5).invert().xor(-1);
+const woSym: number = fb.symmetricDifferenceSize(5);
+void woChain; void woSym;
 const lo: number = fb.lowest();
 const hi: number = fb.highest();
 const ncb: number = fb.nextClearBit();
@@ -185,7 +189,8 @@ const l2Prev: number = pool.prevSetBit(499);
 const l2Inter: number = pool.intersectionSize(gClone);
 const l2Union: number = pool.unionSize(gClone);
 const l2Diff: number = pool.differenceSize(gClone);
-void l2Prev; void l2Inter; void l2Union; void l2Diff;
+const l2Sym: number = pool.symmetricDifferenceSize(gClone);
+void l2Prev; void l2Inter; void l2Union; void l2Diff; void l2Sym;
 
 // @ts-expect-error -- intersectionSize takes another FastBit1024, not a raw mask.
 pool.intersectionSize(5);
@@ -254,6 +259,17 @@ f64.imageLength = 3;
 
 // @ts-expect-error -- cross-set methods take another FastBit64, not a raw mask.
 f64.hasAll(5);
+
+// 1.8.0 word ops (FastBit64): xor / invert return this, the count returns number.
+const f64WoChain: FastBit64 = f64.xor(f64w).invert().xor(f64w);
+const f64WoSym: number = f64.symmetricDifferenceSize(f64w);
+void f64WoChain; void f64WoSym;
+
+// @ts-expect-error -- xor takes a FastBit64, not a raw mask.
+f64.xor(5);
+
+// @ts-expect-error -- the FastBit1024 count takes a FastBit1024, not a raw number.
+pool.symmetricDifferenceSize(5);
 
 // @ts-expect-error -- cross-set methods take a FastBit64, not a FastBit1024.
 f64.union(pool);

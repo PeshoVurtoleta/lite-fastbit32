@@ -33,6 +33,8 @@ export const cn: string = f64.count();
 f32.hasAll(new FastBit32(1));
 // @ts-expect-error -- a FastBit64 is not a mask.
 f32.union(f64);
+// @ts-expect-error -- a FastBit64 is not a mask (1.8.0 xor).
+f32.xor(f64);
 // @ts-expect-error -- undefined is not a mask.
 f32.intersect(u);
 // @ts-expect-error -- undefined is not a mask.

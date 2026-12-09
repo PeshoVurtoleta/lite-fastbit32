@@ -178,6 +178,27 @@ export class FastBit32 {
     countMasked(mask: number): number;
 
     /**
+     * Flips every bit present in the mask (bitwise XOR). Same input law as `union`: the mask is
+     * converted with ToInt32 (a non-number reads through `^`, SC-3 open). Stores an int32.
+     * @param mask - Bits to flip.
+     * @returns `this` for chaining.
+     */
+    xor(mask: number): this;
+
+    /**
+     * Flips all 32 bits (bitwise NOT). `invert().invert()` is the same set (compare with
+     * `equalsValue`, not `.value ===`: a value built from a uint32 comes back as its int32 form).
+     * @returns `this` for chaining.
+     */
+    invert(): this;
+
+    /**
+     * Number of bits set in exactly one of the value and `mask`: popcount(value XOR mask),
+     * = `count()` + popcount(mask) - 2 * `countMasked(mask)`. Loop-free. The value does not change.
+     */
+    symmetricDifferenceSize(mask: number): number;
+
+    /**
      * Returns the index of the lowest (least significant) active bit.
      * Uses `Math.clz32` for O(1) bit-scan forward -- no loops.
      * Ideal for object pools: instantly finds the first available slot.
@@ -839,6 +860,14 @@ export class FastBit1024 {
     differenceSize(other: FastBit1024): number;
 
     /**
+     * Exact `|this XOR other|` = `size + other.size - 2 * intersectionSize(other)` (= `unionSize(other)
+     * - intersectionSize(other)`). Capacities may differ. O(non-empty words of BOTH): one intersection walk.
+     * Neither set changes.
+     * @throws {TypeError} When `other` fails the private-name brand (as `intersectionSize`).
+     */
+    symmetricDifferenceSize(other: FastBit1024): number;
+
+    /**
      * Zero-GC overwrite from another FastBit1024: `other` passes the private-name brand,
      * then the words and summaries are copied (no rebuild). O(words non-empty in either set).
      * A differing capacity is accepted when every set bit of `other` is below this
@@ -990,6 +1019,12 @@ export class FastBit64 {
     copy(other: FastBit64): this;
     /** Q-12: popcount of this & other (FastBit1024's intersectionSize). */
     countMasked(other: FastBit64): number;
+    /** Flips every bit set in `other` (bitwise XOR, both words). @throws {TypeError} When `other` is not a FastBit64 (private-name brand); nothing is written. */
+    xor(other: FastBit64): this;
+    /** Flips all 64 bits. `isEmpty()` after `invert()` equals `isFull()` before. */
+    invert(): this;
+    /** Number of bits set in exactly one of the two sets. Neither changes. @throws {TypeError} As `xor`. */
+    symmetricDifferenceSize(other: FastBit64): number;
 
     // raw words (Q-4 law)
     setWords(lo: number, hi: number): this;

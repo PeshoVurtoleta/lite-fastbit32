@@ -1,7 +1,7 @@
 // test/FastBit64Surface.test.mjs -- FastBit64 exact-surface pin (PLAN-fastbit64-A A2, PROPOSAL R-2 / R-8).
 // DETERMINISTIC. Pins, from the PROPOSAL s1 d.ts surface (not from the code):
 //   (a) the sorted own keys of FastBit64.prototype, each with its kind (method / getter / data):
-//       39 methods + the lo / hi / imageLength getters + constructor = 43;
+//       42 methods + the lo / hi / imageLength getters + constructor = 46 (1.8.0 adds xor, invert, symmetricDifferenceSize);
 //   (b) the sorted own keys of FastBit64 (statics deserialize + the imageLength getter, plus
 //       length / name / prototype);
 //   (c) every method's arity (Function#length = the required parameters of its d.ts signature;
@@ -19,6 +19,7 @@ const METHODS = {
     add: 1, remove: 1, toggle: 1, has: 1,
     hasAll: 1, hasAny: 1, hasNone: 1, isSubsetOf: 1, equals: 1,
     union: 1, difference: 1, intersect: 1, copy: 1, countMasked: 1,
+    xor: 1, invert: 0, symmetricDifferenceSize: 1,
     setWords: 2, equalsWords: 2,
     count: 0, isEmpty: 0, isFull: 0, clear: 0,
     lowest: 0, highest: 0, nextClearBit: 0, highestClearBit: 0,
@@ -58,10 +59,10 @@ function expectSurface(methods, getters, data) {
 }
 
 describe('FastBit64 surface pin (A2 / R-2)', () => {
-    it('(a) FastBit64.prototype: exactly 39 methods, the lo / hi / imageLength getters and constructor (43)', () => {
+    it('(a) FastBit64.prototype: exactly 42 methods, the lo / hi / imageLength getters and constructor (46)', () => {
         const want = expectSurface(METHODS, PROTO_GETTERS, ['constructor']);
-        assert.equal(Object.keys(METHODS).length, 39, 'method table size');
-        assert.equal(want.length, 43, 'expected surface size');
+        assert.equal(Object.keys(METHODS).length, 42, 'method table size');
+        assert.equal(want.length, 46, 'expected surface size');
         assert.deepStrictEqual(surface(FastBit64.prototype), want);
         assert.strictEqual(FastBit64.prototype.constructor, FastBit64);
     });

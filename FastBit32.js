@@ -86,6 +86,29 @@ export class FastBit32 {
         return this;
     }
 
+    /** Flips every bit present in the mask (bitwise XOR). Stores an int32. */
+    xor(mask) {
+        this.value ^= mask;
+        return this;
+    }
+
+    /** Flips all 32 bits (bitwise NOT). Stores an int32. */
+    invert() {
+        this.value = ~this.value;
+        return this;
+    }
+
+    /**
+     * O(1) loop-free popcount of (value XOR mask): the number of bits set in
+     * exactly one of the value and the mask. The value does not change.
+     */
+    symmetricDifferenceSize(mask) {
+        let v = this.value ^ mask;
+        v = v - ((v >>> 1) & 0x55555555);
+        v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+        return Math.imul((v + (v >>> 4)) & 0x0F0F0F0F, 0x01010101) >>> 24;
+    }
+
     // -- Advanced AAA Engine Helpers --
 
     /**
@@ -808,6 +831,12 @@ export class FastBit1024 {
         return this._n - this.intersectionSize(other);
     }
 
+    /** Number of bits set in exactly one of this and `other` (a FastBit1024). Capacities may differ; exact. Neither set changes. */
+    symmetricDifferenceSize(other) {
+        if (other === null || typeof other !== 'object' || !(#brand in other)) fb1024BadOther(other);
+        return this._n + other._n - 2 * this.intersectionSize(other);
+    }
+
     /**
      * O(k + non-empty words), ascending. Hoist the callback: a capturing closure
      * allocates. Each word is read once, as a snapshot: a callback that removes
@@ -1143,6 +1172,15 @@ export class FastBit64 {
     difference(other) { this.#lo &= ~other.#lo; this.#hi &= ~other.#hi; return this; }
 
     intersect(other) { this.#lo &= other.#lo; this.#hi &= other.#hi; return this; }
+
+    /** Flips every bit set in `other` (bitwise XOR, both words). */
+    xor(other) { this.#lo ^= other.#lo; this.#hi ^= other.#hi; return this; }
+
+    /** Flips all 64 bits. */
+    invert() { this.#lo = ~this.#lo; this.#hi = ~this.#hi; return this; }
+
+    /** Popcount of this ^ other: bits set in exactly one of the two sets. */
+    symmetricDifferenceSize(other) { return popcnt32(this.#lo ^ other.#lo) + popcnt32(this.#hi ^ other.#hi); }
 
     copy(other) { const l = other.#lo, h = other.#hi; this.#lo = l; this.#hi = h; return this; }
 
