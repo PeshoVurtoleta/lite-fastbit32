@@ -397,7 +397,11 @@ function fb1024FixedRows(C, ctx, F) {
 // subset of s, else a density from G2_PDENS): inter symmetric; inter === a
 // naive t.has count over the list; union + inter === size + t.size; diff +
 // inter === size; hasAny === inter > 0; hasAll(t) === (t.differenceSize(s) ===
-// 0). Coverage, gated (fail closed): reverse walks over a non-empty set,
+// 0). WO (1.8.0): symmetricDifferenceSize(t) === a bit-loop count of the bits
+// b < max(cap, t.cap) where s.has(b) !== t.has(b) (a bit at or above a set's
+// capacity counts as clear; independent of intersectionSize, which the class
+// derives it from); symmetric (t vs s); self (s vs s) === 0.
+// Coverage, gated (fail closed): reverse walks over a non-empty set,
 // pairs with differing capacities, pairs sharing a non-empty word where t
 // holds a bit s lacks (a popcount of od[w] alone over-counts there), and
 // non-empty subset pairs (hasAll true). A COVERAGE miss (never a broken law)
@@ -432,6 +436,7 @@ function fb1024G2(C, F, seed) {
         for (let i = 0; i < L && list[i] <= q; i++) want = list[i];
         if (s.prevSetBit(q) !== want) bad('prevSetBit(q) === largest bit <= q', 'q ' + q + ' got ' + s.prevSetBit(q) + ' want ' + want + ' cap ' + cap);
         if (s.intersectionSize(s) !== L || s.unionSize(s) !== L || s.differenceSize(s) !== 0) bad('self inter = union = size, diff = 0', 'inter ' + s.intersectionSize(s) + ' union ' + s.unionSize(s) + ' diff ' + s.differenceSize(s) + ' size ' + L + ' cap ' + cap);
+        if (s.symmetricDifferenceSize(s) !== 0) bad('self symmetricDifferenceSize === 0', 'got ' + s.symmetricDifferenceSize(s) + ' size ' + L + ' cap ' + cap);
         const tcap = G2_PCAPS[pk(4)];
         const t = new C(tcap);
         if (pk(4) === 0) {
@@ -456,6 +461,11 @@ function fb1024G2(C, F, seed) {
         if (s.unionSize(t) + inter !== L + tn) bad('union + inter === size + t.size', 'union ' + s.unionSize(t) + ' inter ' + inter + at);
         if (s.differenceSize(t) + inter !== L) bad('diff + inter === size', 'diff ' + s.differenceSize(t) + ' inter ' + inter + at);
         if (s.hasAny(t) !== inter > 0) bad('hasAny === inter > 0', 'hasAny ' + s.hasAny(t) + ' inter ' + inter + at);
+        const sd = s.symmetricDifferenceSize(t);
+        let sdNaive = 0;
+        for (let b = 0, top = cap > tcap ? cap : tcap; b < top; b++) if ((b < cap && s.has(b)) !== (b < tcap && t.has(b))) sdNaive++;
+        if (sd !== sdNaive) bad('symmetricDifferenceSize === bit-loop count of has(b) !== t.has(b)', sd + ' want ' + sdNaive + at);
+        if (t.symmetricDifferenceSize(s) !== sd) bad('symmetricDifferenceSize symmetric', sd + ' vs ' + t.symmetricDifferenceSize(s) + at);
         const all = s.hasAll(t);
         if (all !== (t.differenceSize(s) === 0)) bad('hasAll(t) === (t.differenceSize(s) === 0)', 'hasAll ' + all + ' t.diff ' + t.differenceSize(s) + at);
         if (all && tn > 0) cnt.subset++;

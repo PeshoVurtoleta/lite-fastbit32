@@ -141,7 +141,77 @@ export function run(ctx) {
 
     // a broken variant (T9 control) may throw mid-sequence: that is a FAIL row, never a crash
     try { fb1024Fuzz(ctx, fails); } catch (e) { fails.push('T5 ' + 'FastBit1024 rows threw ' + e.constructor.name + ': ' + e.message); }
+    // WO (1.8.0): the word-op fuzz is the LAST step (it draws no harness RNG)
+    try { woFuzz(ctx, fails); } catch (e) { fails.push('T5 WO: rows threw ' + e.constructor.name + ': ' + e.message); }
     return { fails, green: 0 };
+}
+
+// ---- WO (1.8.0) word-op fuzz: run()'s LAST step, over a PRIVATE xorshift ----
+// seeded from ctx.seed (no harness draw, so every h draw above, and every later
+// tier's, is byte-identical). WO_OPS ops of add / remove / union / intersect /
+// xor / invert on one FastBit32 against a Uint8Array(32) model (xor flips the
+// model bits the mask holds, invert flips all 32); the mask is passed as a uint32
+// or an int32 (one draw). Every op draws the same 5 words in strict and
+// TORTURE_FAST runs, so both walk the same op sequence. After every op
+// (TORTURE_FAST=1: every 16th) the value equals the model word as a SET
+// ((value ^ word) >>> 0 === 0, LEDGER A10: bitwise, never .value ===), and
+// symmetricDifferenceSize(m) === oCount(oXor(word, m)) for a fresh random m in
+// both forms, the receiver unchanged by it. Coverage counted in events, gated
+// fail closed (WO_MIN): xor ops, invert ops, xor / invert ops that flip bit 31
+// (an xor whose mask holds bit 31, every invert), xor31 (xor ops whose mask
+// holds bit 31; inverts alone cannot meet it) and sd checks. Must-fail: a
+// FastBit32 whose xor is `|` diverges here (revert check, evidence wo/g2/b3).
+const WO_OPS = 100000;
+const WO_NAMES = ['add', 'remove', 'union', 'intersect', 'xor', 'invert'];
+// ops are drawn 1 in 6 over WO_OPS (~16667 xor and ~16667 invert, ~25000 xor /
+// invert bit-31 flips, in either mode); sd checks: WO_OPS strict, WO_OPS / 16
+// under TORTURE_FAST. Floors sit ~3x below the expected TORTURE_FAST counts
+// (nominal).
+const WO_MIN = { xor: 5000, invert: 5000, flip31: 8000, xor31: 2500, sd: 2000 };
+function woFuzz(ctx, fails) {
+    const FB = ctx.FB;
+    const o = ctx.oracle;
+    const h = ctx.h;
+    const stride = process.env.TORTURE_FAST === '1' ? 16 : 1;
+    const KEY = new Int32Array(1);
+    KEY[0] = (ctx.seed ^ 0x7f4a7c15) | 0 || 0x2545f491;
+    const u32 = () => { let x = KEY[0]; x ^= x << 13; x ^= x >>> 17; x ^= x << 5; KEY[0] = x; return x >>> 0; };
+    const fb = new FB();
+    const model = new Uint8Array(32);
+    const wordOf = () => { let r = 0; for (let k = 0; k < 32; k++) if (model[k]) r += 2 ** k; return r >>> 0; };
+    const cov = { xor: 0, invert: 0, flip31: 0, xor31: 0, sd: 0 };
+    let firstFail = -1;
+    const fail = (i, m) => { firstFail = i; fails.push('T5 WO: ' + m + ' op ' + i); };
+    for (let i = 0; i < WO_OPS && firstFail < 0; i++) {
+        const op = u32() % 6;
+        const bit = u32() % 32;
+        const raw = u32();
+        const mask = (u32() & 1) === 0 ? raw : raw | 0;
+        const m2 = u32();
+        const b31 = model[31];
+        switch (op) {
+            case 0: fb.add(bit); model[bit] = 1; break;
+            case 1: fb.remove(bit); model[bit] = 0; break;
+            case 2: fb.union(mask); for (let k = 0; k < 32; k++) if (o.ubit(mask, k)) model[k] = 1; break;
+            case 3: fb.intersect(mask); for (let k = 0; k < 32; k++) if (!o.ubit(mask, k)) model[k] = 0; break;
+            case 4: fb.xor(mask); for (let k = 0; k < 32; k++) if (o.ubit(mask, k)) model[k] ^= 1; cov.xor++; if (model[31] !== b31) { cov.flip31++; cov.xor31++; } break;
+            case 5: fb.invert(); for (let k = 0; k < 32; k++) model[k] ^= 1; cov.invert++; cov.flip31++; break;
+        }
+        if ((i % stride) !== 0) continue;
+        const ew = wordOf();
+        if (((fb.value ^ ew) >>> 0) !== 0) { fail(i, 'value diverged by op ' + i + (stride === 1 ? '' : ' (checked every ' + stride + 'th)') + ', last op ' + WO_NAMES[op] + ' (bit ' + bit + ', mask ' + mask + ') got ' + fb.value + ' want ' + ew); break; }
+        const want = o.oCount(o.oXor(ew, m2));
+        const gu = fb.symmetricDifferenceSize(m2);
+        const gs = fb.symmetricDifferenceSize(m2 | 0);
+        cov.sd++;
+        if (gu !== want || gs !== want) { fail(i, 'symmetricDifferenceSize(' + m2 + ') got ' + gu + ' / ' + gs + ' (int32 mask) want ' + want); break; }
+        if (((fb.value ^ ew) >>> 0) !== 0) { fail(i, 'symmetricDifferenceSize changed the receiver'); break; }
+    }
+    ctx.measures.woT5 = cov;
+    if (firstFail >= 0) { fails.push('T5 WO: replay -> ' + h.replayLine(ctx.seed, firstFail)); return; }
+    for (const k of Object.keys(WO_MIN)) {
+        if (!(cov[k] >= WO_MIN[k])) fails.push('T5 WO coverage: ' + k + ' = ' + cov[k] + ' < ' + WO_MIN[k] + ' (fail closed: the word-op fuzz did not reach that event)');
+    }
 }
 
 // ---- S4b FastBit1024 oracle fuzz (ported from benchmark/experiments/fb1024-check.mjs) --
@@ -173,7 +243,7 @@ const CLEARBIG_MIN = 20;
 const RANGE_ODDS = 32;
 const FB1024_CAPS = [1, 2, 31, 32, 33, 63, 64, 65, 500, 991, 992, 993, 1023, 1024];
 // Minimums sit ~3x below the TORTURE_FAST counts measured over 5 seeds (see
-// CHANGELOG [Unreleased]; strict runs read ~7x those).
+// CHANGELOG [1.4.0]; strict runs read ~7x those).
 const FB1024_MIN = { fullBig: 50, acqHigh: 10000, fullHigh: 1000, rel31: 1000, clearBig: CLEARBIG_MIN };
 // L3 R-5: floor(lowest TORTURE_FAST count / 3) over seeds 12345, 777001..777004 at
 // RANGE_ODDS 32 (lowest 9194 / 2053 / 1907 / 4859 / 1951); strict runs read ~7x.

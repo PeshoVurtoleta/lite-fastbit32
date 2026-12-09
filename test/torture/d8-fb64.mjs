@@ -25,6 +25,13 @@
 // Read gate resolution (measured): <= 2 per 1e6 catches a 12 B box on every 2nd read op (5 scavenges), not on every 4th (2):
 // floor ~3 B/op (B.B3 review r2 probes, d8 15.7.37, evidence fb64-B3/review-r2/d8-probes.log),
 // measured with the old gc(); without it a window may open part-full, <= 1 extra scavenge (nominal).
+// WO (1.8.0, PLAN-wo-G2 task 6): the read window also asks
+// a.symmetricDifferenceSize(b), b = (HI, LO) from SRC (answer 64, SINK[7]); the
+// mutator window also runs mx.xor(mf) and mi.invert() with mf = (-1, -1): every
+// store flips a word between 0x40000000 and 0xBFFFFFFF, out of Smi range both
+// ways, sunk as mx.has(30) + mi.has(30) (SINK[8]; bit 30 is set after every 2nd
+// op). RESULT also checks SINK[7] / SINK[8] and the final mx / mi / mf / b words
+// (an even number of flips: back to LO / HI; mf and b unchanged).
 import { FastBit64 } from '../../FastBit32.js';
 
 const LO = 0x40000000, HI = -0x40000001;
@@ -32,13 +39,17 @@ const LO = 0x40000000, HI = -0x40000001;
 // = 1 + 31; lowest set bit 30 (lo); highest set bit 63 (hi bit 31); saveInto /
 // loadFrom of a 3-word image at offset 0 both return 3
 const WANT_COUNT = 32, WANT_LOWEST = 30, WANT_HIGHEST = 63, WANT_END = 3;
+// a vs b = (HI, LO): popcount(LO ^ HI) + popcount(HI ^ LO) = 32 + 32 (0x40000000 ^ 0xBFFFFFFF = 0xFFFFFFFF)
+const WANT_SD = 64;
 const SRC = new Int32Array([LO, HI]);        // the store window's words, from memory
 const a = new FastBit64(LO, HI);
 const w = new FastBit64(LO, HI);
 const IMG = new Int32Array(3);
-const SINK = new Int32Array(7);
+const SINK = new Int32Array(9);
 const BITS = new Int32Array([0, 1]);         // the mutator window's bit indices, from memory
 const mt = new FastBit64(SRC[0], SRC[1]), ma = new FastBit64(SRC[0], SRC[1]), mu = new FastBit64(SRC[0], SRC[1]), mo = new FastBit64(SRC[0] | 4, SRC[1]);
+const b = new FastBit64(SRC[1], SRC[0]);
+const mx = new FastBit64(SRC[0], SRC[1]), mi = new FastBit64(SRC[0], SRC[1]), mf = new FastBit64(-1, -1);
 let reads = 0, stores = 0, muts = 0;
 function readMix(n) {
     for (let i = 0; i < n; i++) {
@@ -47,6 +58,7 @@ function readMix(n) {
         SINK[1] = (SINK[1] + a.saveInto(IMG, 0)) | 0;
         SINK[2] = (SINK[2] + (a.equalsWords(lo, hi) ? 1 : 0)) | 0;
         SINK[3] = (SINK[3] + (lo === LO && hi === HI ? 1 : 0)) | 0;
+        SINK[7] = (SINK[7] + a.symmetricDifferenceSize(b)) | 0;
     }
     reads += n;
 }
@@ -64,6 +76,9 @@ function mutMix(n) {
         ma.add(BITS[1]);
         mu.union(mo);
         SINK[6] = (SINK[6] + (mt.has(0) ? 1 : 0) + (ma.has(1) ? 1 : 0) + (mu.has(2) ? 1 : 0)) | 0;
+        mx.xor(mf);
+        mi.invert();
+        SINK[8] = (SINK[8] + (mx.has(30) ? 1 : 0) + (mi.has(30) ? 1 : 0)) | 0;
     }
     muts += n;
 }
@@ -83,6 +98,7 @@ print('MARK begin mutator');
 mutMix(1000000);
 print('MARK end');
 const s0 = SINK[0], s1 = SINK[1], s2 = SINK[2], s3 = SINK[3], s4 = SINK[4], s5 = SINK[5], s6 = SINK[6];
+const s7 = SINK[7], s8 = SINK[8];
 boxes(2000);
 gc();
 print('MARK begin box');
@@ -95,4 +111,6 @@ const ok = w.lo === LO && w.hi === HI && a.lo === LO && a.hi === HI &&
     s4 === WANT_END * stores && s5 === stores &&
     mt.lo === LO && ma.lo === (LO | 2) && mu.lo === (LO | 4) && mt.hi === HI && ma.hi === HI && mu.hi === HI &&
     s6 === (muts >> 1) + 2 * muts;
-print('RESULT ok=' + ok + ' lo=' + w.lo + ' hi=' + w.hi + ' reads=' + reads + ' stores=' + stores + ' muts=' + muts + ' sink=' + s0 + ',' + s1 + ',' + s2 + ',' + s3 + ',' + s4 + ',' + s5 + ',' + s6);
+const okWo = s7 === WANT_SD * reads && s8 === 2 * (muts >> 1) &&
+    mx.lo === LO && mx.hi === HI && mi.lo === LO && mi.hi === HI && mf.lo === -1 && mf.hi === -1 && b.lo === HI && b.hi === LO;
+print('RESULT ok=' + (ok && okWo) + ' lo=' + w.lo + ' hi=' + w.hi + ' reads=' + reads + ' stores=' + stores + ' muts=' + muts + ' sink=' + s0 + ',' + s1 + ',' + s2 + ',' + s3 + ',' + s4 + ',' + s5 + ',' + s6 + ',' + s7 + ',' + s8);

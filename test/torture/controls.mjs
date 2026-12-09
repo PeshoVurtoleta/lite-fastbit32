@@ -516,8 +516,9 @@ export const CONTROLS = {
     // frame during the image and FastBit64 rows, so their absolute size() reads
     // live=1 too: allowed, but every survivor line must count fb32 only (fb1024,
     // img, fb64, other all 0), every row live must be 1, and the FastBit64
-    // coverage (tracked 4000) and needs-flag lines must not appear.
-    't7-frame-pin': { tiers: ['T7'], cheap: false, nodeFlags: ['--jitless'], expect: /^(?![\s\S]*survivors \(fb32=\d+ fb1024=(?!0 ))(?![\s\S]*survivors \(fb32=\d+ fb1024=\d+ img=(?!0 ))(?![\s\S]*survivors \(fb32=\d+ fb1024=\d+ img=\d+ fb64=(?!0 ))(?![\s\S]*survivors \(fb32=\d+ fb1024=\d+ img=\d+ fb64=\d+ other=(?!0\)))(?![\s\S]*did not drain to 0 \(live=(?!1[;)]))(?![\s\S]*T7: FastBit64 retention cycle \d+ tracked)(?![\s\S]*T7: t7-frame-pin control needs)[\s\S]*T7: segment 0 did not drain to 0 \(live=1\); survivors: 1 survivors \(fb32=1 fb1024=0 img=0 fb64=0 other=0\); first 1: fb32 seg=0 cyc=1023 n=63 tag=65535(?!\d)/, apply(ctx) { ctx.control.t7FramePin = true; } },
+    // coverage (tracked 4000) and needs-flag lines must not appear, and no T7
+    // row may have thrown (a `row threw` line is never the frame pin).
+    't7-frame-pin': { tiers: ['T7'], cheap: false, nodeFlags: ['--jitless'], expect: /^(?![\s\S]*row threw)(?![\s\S]*survivors \(fb32=\d+ fb1024=(?!0 ))(?![\s\S]*survivors \(fb32=\d+ fb1024=\d+ img=(?!0 ))(?![\s\S]*survivors \(fb32=\d+ fb1024=\d+ img=\d+ fb64=(?!0 ))(?![\s\S]*survivors \(fb32=\d+ fb1024=\d+ img=\d+ fb64=\d+ other=(?!0\)))(?![\s\S]*did not drain to 0 \(live=(?!1[;)]))(?![\s\S]*T7: FastBit64 retention cycle \d+ tracked)(?![\s\S]*T7: t7-frame-pin control needs)[\s\S]*T7: segment 0 did not drain to 0 \(live=1\); survivors: 1 survivors \(fb32=1 fb1024=0 img=0 fb64=0 other=0\); first 1: fb32 seg=0 cyc=1023 n=63 tag=65535(?!\d)/, apply(ctx) { ctx.control.t7FramePin = true; } },
     // B-S5: the FB64 poison rows without 'highest' -> the census check names it.
     'fb64-poison-row-drop': { tiers: ['T6'], cheap: false, expect: /T6 FB64 poison census: [^\n]*missing rows \[highest\], rows not in the census \[\]/, apply(ctx) { ctx.control.fb64PoisonRowDrop = 'highest'; } },
     // B-S5, re-pinned by A16: ctx.FB64 = the u32 variant (`| 0` storage -> `>>> 0`,
@@ -538,6 +539,16 @@ export const CONTROLS = {
     // verified code. Only that row is expected (the execArgv row co-occurs);
     // no non-control noinline lane may fail.
     'fb64-noinline-flag-drop': { tiers: ['T6'], cheap: false, expect: /^(?![\s\S]*T6 FB64 noinline: lane )[\s\S]*T6 FB64 noinline: control lane CONTROL u32\(lo\) return = -?\d+\.\d{3} B\/op, valid=[3-7] \(expected >= 15\.9, >= 3 valid: a uint32 returned through a call that is not inlined is one HeapNumber per op\) -- the run cannot see boxing(?! -- )/, apply(ctx) { ctx.control.fb64NoinlineFlagDrop = true; } },
+    // 1.8.0 word ops: `>>> 0` invert stores, measured in the --no-turbo-inlining
+    // children (t6-alloc fb32NoinlineLane / fb64NoinlineLane). FastBit32: the
+    // child's 'invert-u32' subclass returns a uint32 >= 2^31 from serialize every
+    // second op -> its invert+serialize lane reads ~8 B/op. FastBit64: the
+    // 'kexport-invu32' variant (fb64-variants.mjs) stores both inverted words as
+    // uint32 -> the invert+lo/hi lane reads ~16 B/op. Each must fail on THAT
+    // lane's own < 0.1 row on verified code; no other noinline line of either
+    // child may appear.
+    'fb32-noinline-invert-u32': { tiers: ['T6'], cheap: false, expect: /^(?![\s\S]*T6 FB64 noinline: )(?![\s\S]*T6 FB32 noinline: (?!lane invert\+serialize = ))[\s\S]*T6 FB32 noinline: lane invert\+serialize = (?:7\.9\d\d|(?:[89]|[1-9]\d|\d{3,})\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid: invert stores ~value, an int32, and serialize returns it as a Smi; a `>>> 0` store would return a uint32 >= 2\^31 every second op\)(?! -- )/, apply(ctx) { ctx.control.fb32NoinlineVariant = 'invert-u32'; } },
+    'fb64-noinline-invert-u32': { tiers: ['T6'], cheap: false, expect: /^(?![\s\S]*T6 FB32 noinline: )(?![\s\S]*T6 FB64 noinline: (?!lane invert\+lo\/hi = ))[\s\S]*T6 FB64 noinline: lane invert\+lo\/hi = (?:15\.9\d\d|(?:1[6-9]|[2-9]\d|\d{3,})\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid\)(?! -- )/, apply(ctx) { ctx.control.fb64NoinlineVariant = 'kexport-invu32'; } },
     // B-S1 (T3 FB64 SAB row). Both cheap: false -- fb64-sab-reread needs torture.mjs
     // applyFb64Variant (T9's sub-ctx never applies a variant), and fb64-sab-blind runs
     // the row to its 1024-chunk cap. fb64-sab-reread: ctx.FB64 = the reread variant,

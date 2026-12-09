@@ -100,6 +100,22 @@ export function oDifference(v, m) {
     return r >>> 0;
 }
 
+// WO (1.8.0): xor as a uint32 bit pattern, built per-bit (bit i set iff exactly
+// one of v and m has it); invert is oXor(v, 0xFFFFFFFF).
+export function oXor(v, m) {
+    let r = 0;
+    for (let i = 0; i < 32; i++) if (ubit(v, i) !== ubit(m, i)) r += 2 ** i;
+    return r >>> 0;
+}
+
+// WO (1.8.0): symmetricDifferenceSize = the bits set in exactly one of v and m,
+// counted per bit (no xor, no popcount idiom).
+export function oSymmetricDifferenceSize(v, m) {
+    let c = 0;
+    for (let i = 0; i < 32; i++) if (ubit(v, i) !== ubit(m, i)) c++;
+    return c;
+}
+
 // rangeMask for a VALID range 0 <= start <= end <= 31: bits [start, end] set.
 export function oRangeMask(start, end) {
     let r = 0;

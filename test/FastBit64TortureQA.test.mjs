@@ -65,12 +65,13 @@ test('R16 fb64SabRow names no dwell constant (every dwell count comes from the s
     }
 });
 
-test('A17 (3) CONTROL_NAMES is 54: the 44 of 1.6.1, nine FastBit64 controls (fb64-sab-flip among them) and t7-frame-pin', () => {
-    assert.equal(CONTROL_NAMES.length, 54);
-    assert.equal(new Set(CONTROL_NAMES).size, 54, 'duplicate control name');
+test('A17 (3) + WO G2: CONTROL_NAMES is 56: the 44 of 1.6.1, ten FastBit64 controls (fb64-sab-flip, fb64-noinline-invert-u32 among them), t7-frame-pin and fb32-noinline-invert-u32', () => {
+    assert.equal(CONTROL_NAMES.length, 56);
+    assert.equal(new Set(CONTROL_NAMES).size, 56, 'duplicate control name');
     assert.ok(CONTROL_NAMES.includes('t7-frame-pin'), 't7-frame-pin registered');
+    assert.ok(CONTROL_NAMES.includes('fb32-noinline-invert-u32'), 'fb32-noinline-invert-u32 registered');
     const fb64 = CONTROL_NAMES.filter((n) => n.startsWith('fb64-')).sort();
-    assert.deepEqual(fb64, ['fb64-bop-box', 'fb64-noinline-flag-drop', 'fb64-poison-opts-drop', 'fb64-poison-row-drop',
+    assert.deepEqual(fb64, ['fb64-bop-box', 'fb64-noinline-flag-drop', 'fb64-noinline-invert-u32', 'fb64-poison-opts-drop', 'fb64-poison-row-drop',
         'fb64-sab-blind', 'fb64-sab-flip', 'fb64-sab-reread', 'fb64-soak-retain', 'fb64-u32-storage']);
 });
 

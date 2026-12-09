@@ -4,11 +4,17 @@
 // from 1.2.1 / FB-01 on, so every mask representation (bit 31 included) is a
 // plain oracle check. The hasall-old control reinstalls the 1.2.0 body and must
 // fail here.
+// WO (1.8.0, LEDGER A10, SPEC-word-ops A1 Q-T2): xor(m) and invert() on a FRESH
+// build of every form, compared to the oracle BITWISE, plus a representation row:
+// the stored value is an int32 (Object.is(v, v | 0)) for every lane x form x mask
+// (invert: every lane x form); symmetricDifferenceSize(m) on every lane x form x
+// mask against the per-bit oracle count.
 
 import {
     oHasAll, oHasAny, oHasNone, oCountMasked, oUnion, oIntersect, oDifference, ubit,
     oNextSetBit, oPrevSetBit, oRank, oIsSubsetOf, oEquals,
-    oSelect, oCount, oNextSubset, oNextCombination
+    oSelect, oCount, oNextSubset, oNextCombination,
+    oXor, oSymmetricDifferenceSize
 } from './oracle.mjs';
 
 const CURSOR_FROM = [0, 1, 15, 16, 29, 30, 31];
@@ -73,14 +79,34 @@ export function run(ctx) {
             if (!Object.is(FB.nextCombination(inst.value), oNextCombination(w) | 0)) fails.push('T2: nextCombination lane ' + names[vi] + ' form ' + f);
         }
 
+        // WO: invert() per lane x form, on a fresh build (it mutates)
+        const inv = builds(w);
+        for (let f = 0; f < inv.length; f++) {
+            const iv = inv[f].invert().value;
+            if (((iv ^ oXor(w, 0xFFFFFFFF)) >>> 0) !== 0) fails.push('T2: invert lane ' + names[vi] + ' form ' + f);
+            if (!Object.is(iv, iv | 0)) fails.push('T2: invert stores a non-int32 ' + iv + ' lane ' + names[vi] + ' form ' + f);
+        }
+
         for (let mi = 0; mi < lanes.length; mi++) {
             const base = lanes[mi];
             const reps = [base, base >>> 0, base | 0];
             const repTags = ['m', 'm>>>0', 'm|0'];
             for (let r = 0; r < reps.length; r++) {
                 const m = reps[r];
+                const xs = builds(w); // WO: xor mutates, so a fresh build per mask
                 for (let f = 0; f < forms.length; f++) {
                     const inst = forms[f];
+                    // WO: xor bitwise vs the oracle + int32 representation; sd vs the oracle
+                    const xv = xs[f].xor(m).value;
+                    if (((xv ^ oXor(w, m)) >>> 0) !== 0) {
+                        fails.push('T2: xor lane ' + names[vi] + ' form ' + f + ' mask ' + names[mi] + '/' + repTags[r]);
+                    }
+                    if (!Object.is(xv, xv | 0)) {
+                        fails.push('T2: xor stores a non-int32 ' + xv + ' lane ' + names[vi] + ' form ' + f + ' mask ' + names[mi] + '/' + repTags[r]);
+                    }
+                    if (inst.symmetricDifferenceSize(m) !== oSymmetricDifferenceSize(w, m)) {
+                        fails.push('T2: symmetricDifferenceSize lane ' + names[vi] + ' form ' + f + ' mask ' + names[mi] + '/' + repTags[r]);
+                    }
                     // hasAny / hasNone are signedness-agnostic -> hard assert
                     if (inst.hasAny(m) !== oHasAny(w, m)) {
                         fails.push('T2: hasAny lane ' + names[vi] + ' mask ' + names[mi] + '/' + repTags[r]);

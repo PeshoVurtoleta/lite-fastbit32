@@ -16,8 +16,9 @@
 //     1..7, minus an empty-loop baseline. SIGNED lanes are built THROUGH A
 //     MUTATOR (new FB(0).union(int32)) so the stored word is a real signed int32,
 //     asserted === LANE_INT32 both BEFORE and AFTER the measurement. The
-//     composite hot surface uses a WORD-PRESERVING mutator pair (toggle b;
-//     toggle b) so the lane word never collapses to 0. UNSIGNED double lanes are
+//     composite hot surface uses WORD-PRESERVING mutator pairs (toggle b;
+//     toggle b, xor(MASK31) x2, invert() x2) so the lane word never collapses
+//     to 0 (unsigned lanes add only the read-only symmetricDifferenceSize). UNSIGNED double lanes are
 //     READ-ONLY (a mutator would coerce them to int32); their value is re-checked
 //     unchanged. EVERY lane (signed and unsigned) is gated < 0.1 B/op -- the
 //     threshold never changes under a control. highestClearBit has its own lane
@@ -40,7 +41,9 @@
 //
 //   FastBit32 noinline lane (AF-1): countRange(i & 15, 31) and (0, 15) in a
 //     --no-turbo-inlining child, gated < 0.1 B/op, plus a de9a5d9-body witness
-//     gated >= 15.9 every run; see fb32NoinlineLane.
+//     gated >= 15.9 every run; 1.8.0 adds xor(M)+serialize,
+//     symmetricDifferenceSize(M) and invert+serialize (< 0.1); see
+//     fb32NoinlineLane.
 
 import { measureOps, GcProfiler, checkNoGc } from '@zakkster/lite-gc-profiler';
 import { spawnSync } from 'node:child_process';
@@ -52,6 +55,7 @@ import { fb64Variant, LIB_PATH, KEXPORT_KERNELS } from './fb64-variants.mjs';
 import { FB64_LANES, fb64Fixture, fb64LaneCallees, fb64FixtureMoved } from './fb64-lanes.mjs';
 
 const MASK = 0x0F0F0F0F;       // int32 mask (no bit 31): signedness-safe
+const MASK31 = 0xA5A5A5A5 | 0;  // int32 mask WITH bit 31 (1.8.0 word ops: xor / sd)
 // a lane whose code was not verified-optimized names the reason (cold path)
 const optNote = (m) => (m.status === 'optimized' ? '' : ' -- ' + m.status);
 const BOX = [{}];              // tagged-elements array: forces a HeapNumber box
@@ -65,6 +69,7 @@ const BOX = [{}];              // tagged-elements array: forces a HeapNumber box
 const POISON_ROWS = [
     ['count', ''],
     ['countMasked', '0x0F0F0F0F'],
+    ['symmetricDifferenceSize', '0x0F0F0F0F'],
     ['lowest', ''],
     ['highest', ''],
     ['forEach', 'cb'],
@@ -107,7 +112,8 @@ function witnessOp(h, inst) {
     return (i) => { h.SINK[0] = inst.highest() | 0; };
 }
 
-// composite ops: bodies identical to the pre-T6-FIX2 inline literals
+// composite ops: bodies identical to the pre-T6-FIX2 inline literals, plus the
+// 1.8.0 word ops (symmetricDifferenceSize(MASK31); signed: xor / invert pairs)
 function compositeSigned(h, inst, bopBox) {
     return (i) => {
         const b = i & 31;
@@ -121,7 +127,10 @@ function compositeSigned(h, inst, bopBox) {
         h.SINK[3] = inst.hasNone(MASK) ? 1 : 0;
         h.SINK[0] = inst.countMasked(MASK) | 0;
         h.SINK[1] = inst.countRange(0, 15) | 0;
+        h.SINK[3] = inst.symmetricDifferenceSize(MASK31) | 0;
         inst.toggle(b); inst.toggle(b);           // WORD-PRESERVING
+        inst.xor(MASK31); inst.xor(MASK31);       // WORD-PRESERVING
+        inst.invert(); inst.invert();             // WORD-PRESERVING
         if (bopBox) { BOX[0] = i + 0.5; h.SINK[2] = BOX[0] | 0; }
     };
 }
@@ -139,6 +148,7 @@ function compositeUnsigned(h, inst, bopBox) {
         h.SINK[3] = inst.hasNone(MASK) ? 1 : 0;
         h.SINK[0] = inst.countMasked(MASK) | 0;
         h.SINK[1] = inst.countRange(0, 15) | 0;
+        h.SINK[3] = inst.symmetricDifferenceSize(MASK31) | 0;
         if (bopBox) { BOX[0] = i + 0.5; h.SINK[2] = BOX[0] | 0; }
     };
 }
@@ -754,6 +764,7 @@ async function fb1024ImageLanes(ctx, fails, baseline, bopBox, bop) {
 // Setup (fixtures, callers, census) allocates before any window opens.
 const FB64_POISON_ROWS = [
     ['countMasked', 'x'],
+    ['symmetricDifferenceSize', 'x'],
     ['count', ''],
     ['lowest', ''],
     ['highest', ''],
@@ -965,6 +976,8 @@ async function fb64Lanes(ctx, fails, baseline, bop, bopOpts) {
 // ctx.control.fb64NoinlineFlagDrop (control fb64-noinline-flag-drop) spawns
 // the child WITHOUT --no-turbo-inlining, everything else identical: the
 // control lane inlines, reads ~0 B/op, and its >= 15.9 row must fail.
+// ctx.control.fb64NoinlineVariant (default 'kexport') is the child's
+// FB64_VARIANT; the child must report back exactly that variant.
 const FB64_NOINLINE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
 const FB64_NOINLINE_TIMEOUT_MS = 180000;   // generous: the child takes ~5 s on an idle host
 const num = (x) => (typeof x === 'number' ? x : NaN);
@@ -973,9 +986,10 @@ function fb64NoinlineLane(ctx, fails) {
     const F = (m) => fails.push('T6 FB64 noinline: ' + m);
     const script = fileURLToPath(new URL('./t6-fb64-noinline.mjs', import.meta.url));
     const flags = ctx.control.fb64NoinlineFlagDrop === true ? FB64_NOINLINE_FLAGS : [...FB64_NOINLINE_FLAGS, '--no-turbo-inlining'];
+    const variant = ctx.control.fb64NoinlineVariant ?? 'kexport';
     const t0 = Date.now();
     const r = spawnSync(process.execPath, [...flags, script], {
-        env: { ...process.env, FB64_VARIANT: 'kexport' },
+        env: { ...process.env, FB64_VARIANT: variant },
         encoding: 'utf8',
         timeout: FB64_NOINLINE_TIMEOUT_MS,
         maxBuffer: 1 << 24
@@ -996,7 +1010,7 @@ function fb64NoinlineLane(ctx, fails) {
     ctx.measures.fb64Noinline = { variant: res.variant, execArgv: res.execArgv.join(' '), flagOk, kernels, kernelsTurbofan: kernelsTf, lanes, moved: res.moved, wallMs };
     if (!flagOk) F('child execArgv [' + res.execArgv.join(' ') + '] lacks --no-turbo-inlining: the run is inlined and cannot see a non-inlined box -- fail closed');
     if (res.pins !== true) F('child semi-space pins not both 4 (execArgv [' + res.execArgv.join(' ') + ']) -- fail closed');
-    if (res.variant !== 'kexport') F('child variant ' + JSON.stringify(res.variant) + ' (want "kexport") -- fail closed');
+    if (res.variant !== variant) F('child variant ' + JSON.stringify(res.variant) + ' (want ' + JSON.stringify(variant) + ') -- fail closed');
     for (const f of res.fails) F('child: ' + f);
     if (kernels.length !== KEXPORT_KERNELS.length || kernelsTf.length !== KEXPORT_KERNELS.length) {
         F('kexport kernels verified TurboFan [' + kernelsTf.join(',') + '] of callees [' + kernels.join(',') + '] (want all of [' + KEXPORT_KERNELS.join(',') + ']) -- fail closed');
@@ -1025,26 +1039,42 @@ function fb64NoinlineLane(ctx, fails) {
 // within FB64_NOINLINE_TIMEOUT_MS), exactly one parsable RESULT, the flag in
 // the child's own execArgv, res.target === target, both semi-space pins 4,
 // lane names == FB32_NOINLINE_LANES in order, every lane verified-optimized
-// (status 'optimized') with both callees (countRange, countMasked) carrying
-// the TurboFan bit, no lane word moved; the live lanes < 0.1 B/op and the
+// (status 'optimized') with EVERY callee in its table row carrying the
+// TurboFan bit (the child reports the callee names it measured; they must
+// equal the row), no lane word moved; the live lanes < 0.1 B/op and the
 // witness lane (de9a5d9 body) >= 15.9 B/op, each with >= 3 valid windows.
-// Which lane is the witness is the parent's table, never the child's. JSON
-// carries NaN as null: every number goes through num() (null reads NaN, fails
-// closed). Expected: on de9a5d9 the countRange(i & 15, 31) lane reads ~16 B/op
-// and is the only fail row.
+// Which lane is the witness, its callees and its reason text are the parent's
+// table, never the child's. JSON carries NaN as null: every number goes
+// through num() (null reads NaN, fails closed). Expected: on de9a5d9 the
+// countRange(i & 15, 31) lane reads ~16 B/op and is the only fail row.
+// 1.8.0 word ops (3 live lanes, M = Int32Array [WORD, -0x80000000, -1,
+// 0x40000001] read as M[i & 3]): xor(M)+serialize and invert+serialize write
+// the child's scratch instances, symmetricDifferenceSize(M) reads the lane
+// word. ctx.control.fb32NoinlineVariant is the child's FB32_VARIANT (unset =
+// the shipped class; 'invert-u32' = a subclass whose invert stores
+// `~this.value >>> 0`): the child must report back exactly that variant, and
+// under 'invert-u32' the invert+serialize lane MUST read ~8 B/op (one box per
+// 2 ops) -- its own < 0.1 row is the fail line.
 const FB32_NOINLINE_LANES = [
-    { name: 'countRange(i & 15, 31)', witness: false },
-    { name: 'countRange(0, 15)', witness: false },
-    { name: 'witness de9a5d9 countRange(i & 15, 31)', witness: true }
+    { name: 'countRange(i & 15, 31)', witness: false, callees: ['countRange', 'countMasked'], reason: 'an int32 mask crosses the countMasked call as a Smi' },
+    { name: 'countRange(0, 15)', witness: false, callees: ['countRange', 'countMasked'], reason: 'an int32 mask crosses the countMasked call as a Smi' },
+    { name: 'witness de9a5d9 countRange(i & 15, 31)', witness: true, callees: ['countRange', 'countMasked'], reason: 'the de9a5d9 countRange passes a uint32 mask >= 2^31 to a countMasked call that is not inlined, one HeapNumber per op' },
+    { name: 'xor(M)+serialize', witness: false, callees: ['xor', 'serialize'], reason: 'xor stores an int32 and serialize returns it as a Smi' },
+    { name: 'symmetricDifferenceSize(M)', witness: false, callees: ['symmetricDifferenceSize'], reason: 'an int32 mask crosses the call as a Smi and the count returns as a Smi' },
+    { name: 'invert+serialize', witness: false, callees: ['invert', 'serialize'], reason: 'invert stores ~value, an int32, and serialize returns it as a Smi; a `>>> 0` store would return a uint32 >= 2^31 every second op' }
 ];
 
 export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
     const F = (m) => fails.push('T6 FB32 noinline: ' + m);
     const script = fileURLToPath(new URL('./t6-fb32-noinline.mjs', import.meta.url));
     const flags = [...FB64_NOINLINE_FLAGS, '--no-turbo-inlining'];
+    const variant = ctx.control.fb32NoinlineVariant ?? null;
+    const env = { ...process.env };
+    delete env.FB32_VARIANT;                       // the parent's control decides, never the inherited env
+    if (variant !== null) env.FB32_VARIANT = variant;
     const t0 = Date.now();
     const r = spawnSync(process.execPath, [...flags, script, target], {
-        env: process.env,
+        env,
         encoding: 'utf8',
         timeout: FB64_NOINLINE_TIMEOUT_MS,
         maxBuffer: 1 << 24
@@ -1059,19 +1089,27 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
     try { res = JSON.parse(lines[0].slice(7)); } catch (e) { F('child RESULT is not JSON (' + e.message + ') -- fail closed'); return; }
     if (res === null || typeof res !== 'object' || !Array.isArray(res.execArgv) || !Array.isArray(res.lanes) || !Array.isArray(res.fails)) { F('child RESULT lacks execArgv / lanes / fails -- fail closed'); return; }
     const flagOk = res.execArgv.includes('--no-turbo-inlining');
-    const lanes = res.lanes.map((l, i) => ({
-        name: String(l.name),
-        witness: i < FB32_NOINLINE_LANES.length && FB32_NOINLINE_LANES[i].witness === true,
-        perOp: num(l.perOp), window0: num(l.window0), valid: num(l.valid), status: String(l.status), calleesTurbofan: num(l.calleesTurbofan)
-    }));
-    ctx.measures.fb32Noinline = { target: res.target, execArgv: res.execArgv.join(' '), flagOk, lanes, moved: res.moved, wallMs };
+    // witness, callee names and reason text are the parent's table row (an out-of-table lane has none: it fails the name row)
+    const lanes = res.lanes.map((l, i) => {
+        const row = i < FB32_NOINLINE_LANES.length ? FB32_NOINLINE_LANES[i] : null;
+        return {
+            name: String(l.name),
+            witness: row !== null && row.witness === true,
+            callees: row === null ? [] : row.callees,
+            reason: row === null ? 'no table row' : row.reason,
+            childCallees: Array.isArray(l.callees) ? l.callees.map(String).join(',') : '',
+            perOp: num(l.perOp), window0: num(l.window0), valid: num(l.valid), status: String(l.status), calleesTurbofan: num(l.calleesTurbofan)
+        };
+    });
+    ctx.measures.fb32Noinline = { target: res.target, variant: res.variant, execArgv: res.execArgv.join(' '), flagOk, lanes, moved: res.moved, wallMs };
     for (const l of lanes) {
         console.error('MEASURE T6 FastBit32 noinline lane ' + l.name + ' = ' + fmt3(l.perOp) + ' B/op (window0 ' + fmt3(l.window0) + ', ' + l.valid + ' valid, ' + l.status +
-            ', callees TurboFan ' + l.calleesTurbofan + '/2)' + (l.witness ? ' [gated >=15.9]' : ' [gated <0.1]'));
+            ', callees TurboFan ' + l.calleesTurbofan + '/' + l.callees.length + ')' + (l.witness ? ' [gated >=15.9]' : ' [gated <0.1]'));
     }
-    console.error('MEASURE T6 FastBit32 noinline child --no-turbo-inlining in execArgv=' + flagOk + ' pins=' + (res.pins === true) + ' lanes=' + lanes.length + ' wallMs=' + wallMs + ' [gated: flag in execArgv, target, pins, every lane verified + 2/2 callees TurboFan]');
+    console.error('MEASURE T6 FastBit32 noinline child --no-turbo-inlining in execArgv=' + flagOk + ' pins=' + (res.pins === true) + ' variant=' + JSON.stringify(res.variant) + ' lanes=' + lanes.length + ' wallMs=' + wallMs + ' [gated: flag in execArgv, target, variant, pins, every lane verified + every table callee TurboFan]');
     if (!flagOk) F('child execArgv [' + res.execArgv.join(' ') + '] lacks --no-turbo-inlining: countRange inlines countMasked and the run cannot see a mask box -- fail closed');
     if (res.target !== target) F('child measured target ' + JSON.stringify(res.target) + ' (want ' + JSON.stringify(target) + ') -- fail closed');
+    if (res.variant !== variant) F('child variant ' + JSON.stringify(res.variant) + ' (want ' + JSON.stringify(variant) + ') -- fail closed');
     if (res.pins !== true) F('child semi-space pins not both 4 (execArgv [' + res.execArgv.join(' ') + ']) -- fail closed');
     for (const f of res.fails) F('child: ' + f);
     const want = FB32_NOINLINE_LANES.map((L) => L.name).join(',');
@@ -1079,12 +1117,13 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
     for (const l of lanes) {
         const note = l.status === 'optimized' ? '' : ' -- ' + l.status;
         if (l.witness) {
-            if (!(l.valid >= 3) || !(l.perOp >= 15.9)) F('witness lane ' + l.name + ' = ' + fmt3(l.perOp) + ' B/op, valid=' + l.valid + ' (expected >= 15.9, >= 3 valid: the de9a5d9 countRange passes a uint32 mask >= 2^31 to a countMasked call that is not inlined, one HeapNumber per op) -- the run cannot see the countRange mask box' + note);
+            if (!(l.valid >= 3) || !(l.perOp >= 15.9)) F('witness lane ' + l.name + ' = ' + fmt3(l.perOp) + ' B/op, valid=' + l.valid + ' (expected >= 15.9, >= 3 valid: ' + l.reason + ') -- the run cannot see the countRange mask box' + note);
             else if (note !== '') F('witness lane ' + l.name + ' not verified-optimized' + note);
         } else if (!(l.valid >= 3) || !(l.perOp < 0.1)) {
-            F('lane ' + l.name + ' = ' + fmt3(l.perOp) + ' B/op, valid=' + l.valid + ' (expected < 0.1, >= 3 valid: an int32 mask crosses the countMasked call as a Smi)' + note);
+            F('lane ' + l.name + ' = ' + fmt3(l.perOp) + ' B/op, valid=' + l.valid + ' (expected < 0.1, >= 3 valid: ' + l.reason + ')' + note);
         } else if (note !== '') F('lane ' + l.name + ' not verified-optimized' + note);
-        if (!(l.calleesTurbofan === 2)) F('lane ' + l.name + ': ' + l.calleesTurbofan + '/2 callees (countRange, countMasked) carry the TurboFan bit -- fail closed');
+        if (l.childCallees !== l.callees.join(',')) F('lane ' + l.name + ': child measured callees [' + l.childCallees + '] (want [' + l.callees.join(',') + ']) -- fail closed');
+        if (!(l.callees.length > 0) || !(l.calleesTurbofan === l.callees.length)) F('lane ' + l.name + ': ' + l.calleesTurbofan + '/' + l.callees.length + ' callees (' + l.callees.join(', ') + ') carry the TurboFan bit -- fail closed');
     }
     if (res.moved !== null) F('a lane word moved: ' + res.moved);
 }

@@ -11,7 +11,9 @@
 //
 // Lanes: the 21 FastBit64 lanes of p3 plus isEmpty/isFull, clear and
 // rank(31)/rank(63) ((1 << bit) - 1 is a double at bit 31 and 63, consumed only
-// bitwise) = 24 FastBit64 lanes, plus 1 control (`control: true`): u32(lo)
+// bitwise), plus the 1.8.0 word ops xor, symmetricDifferenceSize and
+// invert+lo/hi (W only; invert last, so its word flips touch no later lane)
+// = 27 FastBit64 lanes, plus 1 control (`control: true`): u32(lo)
 // returned through a call -- inlined it reads 0 B/op; under
 // --no-turbo-inlining it MUST box (B-S4), or that run cannot see boxing.
 // Setup allocates (instances, the image, the callback); a lane op allocates
@@ -84,6 +86,9 @@ export const FB64_LANES = Object.freeze([
     { name: 'saveInto', op: (f) => { const A = f.A, OUT = f.OUT, S = f.sink; return (i) => { S[0] = A.saveInto(OUT, (i & 1) * 3); }; } },
     { name: 'loadFrom', op: (f) => { const W = f.W, IMG = f.IMG, S = f.sink; return (i) => { S[0] = W.loadFrom(IMG, 0); }; } },
     { name: 'copy', op: (f) => { const A = f.A, B = f.B, W = f.W, S = f.sink; return (i) => { S[0] = W.copy((i & 1) === 0 ? A : B).hi; }; } },
+    { name: 'xor', op: (f) => { const A = f.A, B = f.B, E = f.E, W = f.W, S = f.sink; return (i) => { W.copy(E).xor((i & 1) === 0 ? A : B); S[0] = W.lo ^ W.hi; }; } },
+    { name: 'symmetricDifferenceSize', op: (f) => { const A = f.A, B = f.B, E = f.E, F = f.F, S = f.sink; return (i) => { S[0] = ((i & 1) === 0 ? A : E).symmetricDifferenceSize((i & 2) === 0 ? B : F); }; } },
+    { name: 'invert+lo/hi', op: (f) => { const W = f.W, S = f.sink; return (i) => { W.invert(); S[0] = W.lo ^ W.hi; }; } },
     { name: 'CONTROL u32(lo) return', control: true, op: (f) => { const A = f.A, S = f.sink; return (i) => { S[0] = u32(A.lo ^ (i & 1)) > 3e9 ? 1 : 0; }; } }
 ]);
 

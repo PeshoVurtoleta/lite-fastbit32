@@ -334,23 +334,37 @@ describe('D FastBit64 GC claims', () => {
             assert.deepEqual(diffSets(new Set(names), new Set(SHIPPED_LANES)), { missing: [], extra: [] });
         });
     }
-    test('CHANGELOG [1.7.0]: "N inlined lanes plus one u32 control" == the lane table', () => {
+    // [1.7.0] is history (SPEC-word-ops-1.8 A3): its counts are pinned to the 1.7.0 literals (24 inlined lanes,
+    // 54 controls, 9 FastBit64 controls), not to the live table / registry, which grew in 1.8.0. The live rows
+    // below them check that the 1.7.0 lanes and controls are all still present.
+    const LANES_170 = ['has', 'add+remove', 'toggle', 'hasAll', 'hasAny/hasNone', 'isSubsetOf/equals', 'union/diff/intersect',
+        'count/countMasked', 'lowest/highest', 'nextClearBit/hiClear', 'nextSetBit walk', 'prevSetBit walk', 'rank/select',
+        'rank(31)/rank(63)', 'addRange/removeRange', 'countRange', 'setWords/equalsWords', 'lo/hi getters', 'isEmpty/isFull',
+        'clear', 'forEach (hoisted cb)', 'saveInto', 'loadFrom', 'copy'];
+    const FB64_CONTROLS_170 = ['fb64-bop-box', 'fb64-noinline-flag-drop', 'fb64-poison-opts-drop', 'fb64-poison-row-drop',
+        'fb64-sab-blind', 'fb64-sab-flip', 'fb64-sab-reread', 'fb64-soak-retain', 'fb64-u32-storage'];
+    test('CHANGELOG [1.7.0]: "N inlined lanes plus one u32 control" == the 1.7.0 lane count (24), all still in the lane table', () => {
         const c = read('CHANGELOG.md');
         const un = c.slice(c.indexOf('## [1.7.0]'), c.indexOf('\n## [', c.indexOf('## [1.7.0]') + 5));
         const m = un.match(/T6 FastBit64 lanes: (\d+) inlined lanes plus one u32 control/);
         assert.ok(m, 'CHANGELOG: lane line');
-        assert.equal(Number(m[1]), SHIPPED_LANES.length);
+        assert.equal(Number(m[1]), 24);
+        assert.equal(LANES_170.length, 24);
+        assert.deepEqual(LANES_170.filter((n) => !SHIPPED_LANES.includes(n)), [], '1.7.0 lanes missing from the T6 lane table');
         assert.equal(FB64_LANES.filter((l) => l.control).length, 1);
     });
-    test('CHANGELOG [1.7.0]: control counts and the T3 control names == the control registry', () => {
+    test('CHANGELOG [1.7.0]: control counts (54, 9 FastBit64) and the T3 control names == the 1.7.0 registry, all still registered', () => {
         const c = read('CHANGELOG.md');
         const un = c.slice(c.indexOf('## [1.7.0]'), c.indexOf('\n## [', c.indexOf('## [1.7.0]') + 5));
         const m = un.match(/Torture controls: (\d+) at 1\.6\.1 -> (\d+) \((\d+) FastBit64 controls(?: and `t7-frame-pin`)?\)/);
         assert.ok(m, 'CHANGELOG: controls line');
-        const fb64 = CONTROL_NAMES.filter((n) => n.startsWith('fb64-'));
-        assert.equal(Number(m[2]), CONTROL_NAMES.length, 'total controls');
-        assert.equal(Number(m[3]), fb64.length, 'FastBit64 controls');
-        // T7-FIX (2026-11-19): the one non-FastBit64 control added since 1.6.1, named on the same line.
+        const fb64 = FB64_CONTROLS_170;
+        assert.equal(Number(m[1]), 44, '1.6.1 controls');
+        assert.equal(Number(m[2]), 54, 'total controls at 1.7.0');
+        assert.equal(Number(m[3]), 9, 'FastBit64 controls at 1.7.0');
+        assert.equal(fb64.length, 9);
+        assert.deepEqual(fb64.filter((n) => !CONTROL_NAMES.includes(n)), [], '1.7.0 FastBit64 controls missing from the registry');
+        // T7-FIX (2026-11-19): the one non-FastBit64 control added between 1.6.1 and 1.7.0, named on the same line.
         const otherAdded = ['t7-frame-pin'];
         for (const n of otherAdded) assert.ok(CONTROL_NAMES.includes(n), 'registry lacks ' + n);
         assert.equal(Number(m[2]) - Number(m[1]), fb64.length + otherAdded.length, 'delta (FastBit64 controls + ' + otherAdded.join(', ') + ')');

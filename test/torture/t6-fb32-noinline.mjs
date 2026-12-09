@@ -1,5 +1,6 @@
 // test/torture/t6-fb32-noinline.mjs -- AF-1 (PLAN-af1 task 9): FastBit32
-// countRange B/op in a CHILD process under --no-turbo-inlining.
+// countRange B/op in a CHILD process under --no-turbo-inlining; 1.8.0
+// (PLAN-wo-G2 task 3) adds the word ops xor / symmetricDifferenceSize / invert.
 //
 // Spawned by t6-alloc.mjs fb32NoinlineLane with the torture flags
 // (--allow-natives-syntax --expose-gc --min-semi-space-size=4
@@ -11,21 +12,37 @@
 //   countRange(i & 15, 31)  on new FB(0).union(0xA5A5A5A5 | 0)   (bit 31 in range)
 //   countRange(0, 15)       same instance                         (bit 31 out of range)
 //   witness                 OldCountRangeWitness below, countRange(i & 15, 31)
-// The witness is a byte copy of de9a5d9's constructor + countMasked +
-// countRange in its own class: it MUST box (the parent gates it >= 15.9 B/op),
-// proof every run that this child can see the box the live lanes must not have.
-// Each lane goes through harness measureBop with callees = [countRange,
-// countMasked] of its class; after the lane both callees must carry the
-// TurboFan bit (calleesTurbofan), else the run measured something else.
+//   xor(M)+serialize        scratch new FB(0).union(WORD), xor(M[i & 3]) then serialize
+//   symmetricDifferenceSize(M)  the countRange instance (read-only), sd(M[i & 3])
+//   invert+serialize        scratch new FBI(0).union(WORD), invert then serialize (last)
+// M = Int32Array [WORD, -0x80000000, -1, 0x40000001]: every mask is an int32
+// (bit 31 set in three of them). The witness is a byte copy of de9a5d9's
+// constructor + countMasked + countRange in its own class: it MUST box (the
+// parent gates it >= 15.9 B/op), proof every run that this child can see the
+// box the live lanes must not have.
+// Each lane goes through harness measureBop with callees = the class methods
+// it calls (countRange + countMasked; xor + serialize; symmetricDifferenceSize;
+// invert + serialize); after the lane every callee must carry the TurboFan bit
+// (calleesTurbofan, gated against the parent's table), else the run measured
+// something else.
+// env FB32_VARIANT (set by the parent from ctx.control.fb32NoinlineVariant;
+// unset = the shipped class): 'invert-u32' makes FBI, the invert lane's class
+// (and only that lane's), a subclass whose invert stores `~this.value >>> 0`
+// -- serialize then returns a uint32 >= 2^31 through a call that is not
+// inlined every second op (nominal 8 B/op), so the parent's < 0.1 row MUST
+// fail. Fidelity row: new FBI(0).invert().value is 4294967295 under the
+// variant, -1 without. An unknown variant name is a fails row.
 // Prints exactly ONE stdout line `RESULT <json>`; the parent gates it (this
 // child gates nothing and never poisons feedback).
 //
-// RESULT fields: execArgv, target (argv[2] as given), v8, pins (semi-space
-// pins ok), lanes [{ name, perOp, window0, valid, status, calleesTurbofan }]
-// (NaN -> JSON null; the parent reads a non-number as NaN, never 0), moved
-// (null = no lane word moved), fails (load / build / oracle rows). Output goes
-// through a write callback and process.exitCode, never a bare process.exit
-// after a pending write (CI-3).
+// RESULT fields: execArgv, target (argv[2] as given), variant (FB32_VARIANT or
+// null), v8, pins (semi-space pins ok), lanes [{ name, callees, perOp,
+// window0, valid, status, calleesTurbofan }] (NaN -> JSON null; the parent
+// reads a non-number as NaN, never 0), moved (null = no lane word broke its
+// contract: read-only words unchanged, xor scratch an int32, invert scratch
+// WORD or ~WORD and an int32 without a variant), fails (load / build / oracle
+// rows). Output goes through a write callback and process.exitCode, never a
+// bare process.exit after a pending write (CI-3).
 
 import { pathToFileURL } from 'node:url';
 import * as h from './harness.mjs';
@@ -50,11 +67,15 @@ class OldCountRangeWitness {
 }
 
 const WORD = 0xA5A5A5A5 | 0;     // int32 with bit 31 set
-const LANE_NAMES = ['countRange(i & 15, 31)', 'countRange(0, 15)', 'witness de9a5d9 countRange(i & 15, 31)'];
+const M = new Int32Array([WORD, -0x80000000, -1, 0x40000001]);   // read as M[i & 3]
+const LANE_NAMES = ['countRange(i & 15, 31)', 'countRange(0, 15)', 'witness de9a5d9 countRange(i & 15, 31)',
+    'xor(M)+serialize', 'symmetricDifferenceSize(M)', 'invert+serialize'];
+const FB32_VARIANT_NAMES = ['invert-u32'];
 
 const res = {
     execArgv: process.execArgv.slice(),
     target: process.argv[2] === undefined ? null : process.argv[2],
+    variant: process.env.FB32_VARIANT === undefined ? null : process.env.FB32_VARIANT,
     v8: process.versions.v8,
     pins: h.pinsOk(h.semiSpacePins()),
     lanes: [],
@@ -84,13 +105,25 @@ function popRange(w, start, end) {
 function hiOp(SINK, inst) { return (i) => { SINK[0] = inst.countRange(i & 15, 31) | 0; }; }
 function loOp(SINK, inst) { return (i) => { SINK[0] = inst.countRange(0, 15) | 0; }; }
 function witnessHiOp(SINK, inst) { return (i) => { SINK[0] = inst.countRange(i & 15, 31) | 0; }; }
+function xorOp(SINK, inst) { return (i) => { SINK[0] = inst.xor(M[i & 3]).serialize() | 0; }; }
+function sdOp(SINK, inst) { return (i) => { SINK[0] = inst.symmetricDifferenceSize(M[i & 3]) | 0; }; }
+function invertOp(SINK, inst) { return (i) => { SINK[0] = inst.invert().serialize() | 0; }; }
+
+// word contracts after a lane (cold): null, or what broke
+function keeps(o, want) { return Object.is(o.value, want) ? null : 'word ' + o.value + ' (want ' + want + ')'; }
+function int32Word(o) { return Object.is(o.value, o.value | 0) ? null : 'word ' + o.value + ' (want an int32)'; }
 
 async function main() {
     if (res.target === null) { res.fails.push('argv[2] (target FastBit32.js path) is not set'); return; }
-    let M;
-    try { M = await import(pathToFileURL(res.target).href); } catch (e) { res.fails.push('import of ' + res.target + ' threw ' + threw(e)); return; }
-    const FB = M.FastBit32;
+    let Lib;
+    try { Lib = await import(pathToFileURL(res.target).href); } catch (e) { res.fails.push('import of ' + res.target + ' threw ' + threw(e)); return; }
+    const FB = Lib.FastBit32;
     if (typeof FB !== 'function') { res.fails.push(res.target + ' exports no FastBit32 class'); return; }
+    if (res.variant !== null && !FB32_VARIANT_NAMES.includes(res.variant)) { res.fails.push('FB32_VARIANT ' + JSON.stringify(res.variant) + ': unknown (known: ' + FB32_VARIANT_NAMES.join(', ') + ')'); return; }
+    const FBI = res.variant === 'invert-u32' ? class extends FB { invert() { this.value = ~this.value >>> 0; return this; } } : FB;
+    const fid = new FBI(0).invert().value;
+    const fidWant = res.variant === 'invert-u32' ? 4294967295 : -1;
+    if (!Object.is(fid, fidWant)) { res.fails.push('variant fidelity: new FBI(0).invert().value = ' + fid + ' under variant ' + JSON.stringify(res.variant) + ' (want ' + fidWant + ')'); return; }
     const W = OldCountRangeWitness;
     const SINK = h.SINK;
     const inst = new FB(0).union(WORD);
@@ -104,25 +137,43 @@ async function main() {
         if (wit.countRange(s, 31) !== want) res.fails.push('oracle: witness countRange(' + s + ', 31) = ' + wit.countRange(s, 31) + ' (want ' + want + ')');
     }
     if (inst.countRange(0, 15) !== popRange(WORD, 0, 15)) res.fails.push('oracle: live countRange(0, 15) = ' + inst.countRange(0, 15) + ' (want ' + popRange(WORD, 0, 15) + ')');
+    for (let k = 0; k < 4; k++) {
+        const m = M[k], x = new FB(0).union(WORD).xor(m).serialize(), d = inst.symmetricDifferenceSize(m);
+        if (!Object.is(x, WORD ^ m)) res.fails.push('oracle: live xor(' + m + ').serialize() = ' + x + ' (want int32 ' + (WORD ^ m) + ')');
+        if (d !== popRange(WORD ^ m, 0, 31)) res.fails.push('oracle: live symmetricDifferenceSize(' + m + ') = ' + d + ' (want ' + popRange(WORD ^ m, 0, 31) + ')');
+    }
+    const inv = new FBI(0).union(WORD).invert().serialize();
+    if ((inv | 0) !== ~WORD || (res.variant === null && !Object.is(inv, ~WORD))) res.fails.push('oracle: live invert().serialize() on ' + WORD + ' = ' + inv + ' (want ' + (res.variant === null ? 'int32 ' : '') + ~WORD + ')');
+    if (!Object.is(inst.value, WORD)) res.fails.push('oracle rows moved the read-only lane word to ' + inst.value + ' (want ' + WORD + ')');
     if (res.fails.length !== 0) return;
     hiOp(SINK, new FB(0)); loOp(SINK, new FB(0)); witnessHiOp(SINK, new W(0));   // throwaway first closures
-    const liveCallees = [FB.prototype.countRange, FB.prototype.countMasked];
-    const witCallees = [W.prototype.countRange, W.prototype.countMasked];
+    xorOp(SINK, new FB(0)); sdOp(SINK, new FB(0)); invertOp(SINK, new FBI(0));
+    const xw = new FB(0).union(WORD);                    // xor scratch (its word moves by design)
+    const iw = new FBI(0).union(WORD);                   // invert scratch (WORD <-> ~WORD)
+    const CR = ['countRange', 'countMasked'];
+    const fns = (C, names) => names.map((n) => C.prototype[n]);
+    const invertWord = (o) => (((o.value | 0) === WORD || (o.value | 0) === ~WORD) && (res.variant !== null || Object.is(o.value, o.value | 0))
+        ? null : 'word ' + o.value + ' (want ' + WORD + ' or ' + ~WORD + (res.variant === null ? ', an int32' : '') + ')');
+    // [op, callee names, callee functions, word contract after the lane]
     const table = [
-        [hiOp(SINK, inst), liveCallees, inst, WORD],
-        [loOp(SINK, inst), liveCallees, inst, WORD],
-        [witnessHiOp(SINK, wit), witCallees, wit, wWant]
+        [hiOp(SINK, inst), CR, fns(FB, CR), () => keeps(inst, WORD)],
+        [loOp(SINK, inst), CR, fns(FB, CR), () => keeps(inst, WORD)],
+        [witnessHiOp(SINK, wit), CR, fns(W, CR), () => keeps(wit, wWant)],
+        [xorOp(SINK, xw), ['xor', 'serialize'], fns(FB, ['xor', 'serialize']), () => int32Word(xw)],
+        [sdOp(SINK, inst), ['symmetricDifferenceSize'], fns(FB, ['symmetricDifferenceSize']), () => keeps(inst, WORD)],
+        [invertOp(SINK, iw), ['invert', 'serialize'], fns(FBI, ['invert', 'serialize']), () => invertWord(iw)]
     ];
     const baseline = (i) => { SINK[0] = i | 0; };
     h.startScavengeWatch();
     try {
         for (let li = 0; li < table.length; li++) {
-            const [op, callees, o, want] = table[li];
+            const [op, names, callees, contract] = table[li];
             const m = await h.measureBop(op, baseline, { callees });
             let tf = 0;
             for (let k = 0; k < callees.length; k++) if (turbofan(callees[k])) tf++;
-            res.lanes.push({ name: LANE_NAMES[li], perOp: m.perOp, window0: m.window0, valid: m.valid, status: m.status, calleesTurbofan: tf });
-            if (res.moved === null && !Object.is(o.value, want)) res.moved = 'after lane ' + LANE_NAMES[li] + ': word ' + o.value + ' (want ' + want + ')';
+            res.lanes.push({ name: LANE_NAMES[li], callees: names, perOp: m.perOp, window0: m.window0, valid: m.valid, status: m.status, calleesTurbofan: tf });
+            const broke = contract();
+            if (res.moved === null && broke !== null) res.moved = 'after lane ' + LANE_NAMES[li] + ': ' + broke;
         }
     } finally {
         h.stopScavengeWatch();

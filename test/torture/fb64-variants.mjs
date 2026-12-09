@@ -24,6 +24,12 @@
 //             exported (each marker 1), so B-S4 can verify them optimized; the
 //             kernel list is pinned (KEXPORT_KERNELS): a kernel added or removed
 //             in the source is a FAIL row until this list is updated.
+//   kexport-invu32  (1.8.0 word ops) the kexport edits plus FastBit64.invert's
+//             word stores as uint32 (cut from the LANDED invert):
+//             `this.#lo = ~this.#lo; this.#hi = ~this.#hi;` (1) ->
+//             `this.#lo = ~this.#lo >>> 0; this.#hi = ~this.#hi >>> 0;`
+//             The --no-turbo-inlining child (control fb64-noinline-invert-u32)
+//             must then read ~16 B/op on its invert+lo/hi lane.
 
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -32,13 +38,16 @@ import { dirname, join } from 'node:path';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const LIB_PATH = join(HERE, '..', '..', 'FastBit32.js');
-export const FB64_VARIANT_NAMES = ['faithful', 'reread', 'u32', 'kexport'];
+export const FB64_VARIANT_NAMES = ['faithful', 'reread', 'u32', 'kexport', 'kexport-invu32'];
 export const KEXPORT_KERNELS = ['ctz32', 'popcnt32', 'select32', 'upTo'];
 
 const K_BEGIN = '// fb64-kernels:begin';
 const K_END = '// fb64-kernels:end';
 const REREAD_NEEDLE = 'this.#lo = w0; this.#hi = w1;';
 const REREAD_REPL = 'this.#lo = w0; this.#hi = src[base + 1];';
+const INVU32_NEEDLE = 'this.#lo = ~this.#lo; this.#hi = ~this.#hi;';
+const INVU32_REPL = 'this.#lo = ~this.#lo >>> 0; this.#hi = ~this.#hi >>> 0;';
+const KEXPORT_NAMES = ['kexport', 'kexport-invu32'];
 
 function countOf(text, needle) { return text.split(needle).length - 1; }
 function sha8(s) { return createHash('sha256').update(s).digest('hex').slice(0, 8); }
@@ -54,16 +63,18 @@ function editsFor(name, text, fails) {
             { needle: 'this.#hi = hi | 0;', repl: 'this.#hi = hi >>> 0;', expected: 2 }
         ];
     }
-    // kexport
+    // kexport, kexport-invu32
     const b = text.indexOf(K_BEGIN), e = text.indexOf(K_END);
     const names = b >= 0 && e > b ? Array.from(text.slice(b, e).matchAll(/^function (\w+)\(/gm), (m) => m[1]) : [];
     if (names.join(',') !== KEXPORT_KERNELS.join(',')) {
-        fails.push('FB64 variant kexport: kernels between the markers are [' + names.join(',') + '], pinned [' + KEXPORT_KERNELS.join(',') + ']');
+        fails.push('FB64 variant ' + name + ': kernels between the markers are [' + names.join(',') + '], pinned [' + KEXPORT_KERNELS.join(',') + ']');
     }
-    return [
+    const edits = [
         { needle: K_BEGIN, repl: K_BEGIN, expected: 1 },
         { needle: K_END, repl: K_END + '\nexport { ' + KEXPORT_KERNELS.join(', ') + ' };', expected: 1 }
     ];
+    if (name === 'kexport-invu32') edits.push({ needle: INVU32_NEEDLE, repl: INVU32_REPL, expected: 1 });
+    return edits;
 }
 
 // Uncached build from a given source text (the sabotage check passes its own).
@@ -107,10 +118,10 @@ export async function buildFb64Variant(name, text) {
         fails.push('FB64 variant ' + name + ': module has no FastBit64 class');
         return r;
     }
-    if (name === 'kexport') {
+    if (KEXPORT_NAMES.includes(name)) {
         for (const k of KEXPORT_KERNELS) {
             if (typeof mod[k] === 'function') r.kernels.push(k);
-            else fails.push('FB64 variant kexport: kernel ' + k + ' not exported');
+            else fails.push('FB64 variant ' + name + ': kernel ' + k + ' not exported');
         }
         if (fails.length > 0) return r;
     }
@@ -190,7 +201,7 @@ function agreeWords(Shipped, C, lo, hi, tag, F) {
     if (ca.lo !== cb.lo || ca.hi !== cb.hi) F(tag + ': add / remove / toggle differ');
 }
 
-// Builds all four variants and checks them against the shipped class.
+// Builds all five variants and checks them against the shipped class.
 // Returns { fails, needles: [{ variant, needle, expected, actual }], kernels }.
 export async function fb64VariantRow(Shipped) {
     const fails = [];
@@ -214,11 +225,29 @@ export async function fb64VariantRow(Shipped) {
         if (C === Shipped || !brandDistinct(Shipped, C)) F(name + ': is the shipped class (same private brand)');
     }
     if (v.faithful.C !== null) agreeRow(Shipped, v.faithful.C, 'faithful', F);
-    if (v.kexport.C !== null) {
-        agreeRow(Shipped, v.kexport.C, 'kexport', F);
-        const k = v.kexport.mod;
-        guarded(F, 'kexport kernels', () => {
-            if (k.ctz32(0) !== 32 || k.ctz32(8) !== 3 || k.popcnt32(-1) !== 32 || k.select32(10, 1) !== 3 || k.upTo(32) !== -1 || k.upTo(5) !== 31) F('kexport: exported kernels give wrong results');
+    for (const name of KEXPORT_NAMES) {
+        if (v[name].C === null) continue;
+        agreeRow(Shipped, v[name].C, name, F);
+        const k = v[name].mod;
+        guarded(F, name + ' kernels', () => {
+            if (k.ctz32(0) !== 32 || k.ctz32(8) !== 3 || k.popcnt32(-1) !== 32 || k.select32(10, 1) !== 3 || k.upTo(32) !== -1 || k.upTo(5) !== 31) F(name + ': exported kernels give wrong results');
+        });
+    }
+    if (v['kexport-invu32'].C !== null) {
+        // the edit must take: invert stores uint32 words (same bits), the shipped one int32
+        const I = v['kexport-invu32'].C;
+        guarded(F, 'kexport-invu32 invert stores', () => {
+            for (const [lo, hi] of WORDS) {
+                const a = new Shipped(lo, hi).invert(), b = new I(lo, hi).invert();
+                const tag = 'kexport-invu32 invert (' + lo + ', ' + hi + ')';
+                if (a.lo !== (a.lo | 0) || a.hi !== (a.hi | 0)) F(tag + ': shipped stores ' + a.lo + ',' + a.hi + ' (want int32 words)');
+                if (b.lo !== (a.lo >>> 0) || b.hi !== (a.hi >>> 0)) F(tag + ': variant stores ' + b.lo + ',' + b.hi + ' (want uint32 ' + (a.lo >>> 0) + ',' + (a.hi >>> 0) + ': the edit did not take)');
+                for (let bit = 0; bit < 64; bit++) if (a.has(bit) !== b.has(bit)) { F(tag + ': has(' + bit + ') differs'); break; }
+                if (a.count() !== b.count()) F(tag + ': count ' + b.count() + ' want ' + a.count());
+            }
+            const z = new I(0, 0).invert();
+            if (z.lo !== 0xFFFFFFFF || z.hi !== 0xFFFFFFFF) F('kexport-invu32: invert of (0, 0) stores ' + z.lo + ',' + z.hi + ' (want 4294967295,4294967295: the edit did not take)');
+            if (!String(I.prototype.invert).includes(INVU32_REPL) || String(Shipped.prototype.invert).includes(INVU32_REPL)) F('kexport-invu32: invert does not carry the uint32 stores (or the shipped one does)');
         });
     }
     if (v.reread.C !== null) {
