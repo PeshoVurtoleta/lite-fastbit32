@@ -27,6 +27,7 @@ reading. The exception is FB-12, which is marked unmeasured.
 | **S7** | Demo: bit board, SWAR popcount, pool, ECS matcher, browser Smi probe | -- (demo/ not shipped) | demo | planned; runs LAST, after every scheduled release (1.7.0, any 1.8.0, 2.0.0, 2.0.1) -- maintainer 2026-11-07. Panel 5 = the maintainer's 1024-slot pool mockup (2026-10-11) |
 | **S8** | README rebuilt on the Sepforge spine + llms.txt + GUIDE recipes | 2.0.1 | docs | planned |
 | **S9** | `FastBit64` (SC-4: flat lo/hi on shared word kernels) + the 64 x 64 recipe | 1.7.0 (ahead of S6) | additive, new export | **RELEASED 1.7.0 2026-11-23** (with AF-1..AF-3; amended 2026-11-05: ships ahead of S6, no longer last); starts with a RESEARCH BURST (maintainer 2026-11-04): probes + `.handoff/PROPOSAL-fastbit64.md` (draft .d.ts surface, kernels, naming as Q-ids; SC-4's flat lo/hi shape is SETTLED, not reopened), ruled before any planner pass; FB64-PC research (FastBit64 storage on pointer-compressed engines) ruled 2026-11-08 (`.handoff/SPEC-fastbit64.md` A9-A12), re-opened by the R6 timing (A13) |
+| **S10** | word ops | 1.8.0 | additive | PROPOSAL RULED 2026-11-22 |
 
 ---
 
@@ -431,9 +432,17 @@ S0 --> S1 --(release 1.2.1)--> S2 --> S3 + S4 --(1.3.0)--> S4b --(1.4.0)--> S5 -
   the red is still investigated and recorded in the LEDGER, and `gate:release` goes ahead once
   it is explained or bounded. Same as LiteUtils Q-B78-LATEST. LEDGER B19 (the T7 false FAIL on
   node v27 alpha, T7-FIX) and C12 (the policy). The node `latest` soak legs stay in the matrix.
-- **1.8.0 candidate: word ops (external proposal reviewed 2026-11-07, top session).**
+- **1.8.0 candidate: word ops (external proposal reviewed 2026-11-07, top session). RULED 2026-11-22.**
   Scope: FastBit32 + FastBit64 together, AFTER 1.7.0 ships. 1.7.0 (hold lifted 2026-11-23) does not widen to
   include it. New public surface, so it starts with a RESEARCH BURST and a ruled PROPOSAL before any planner pass.
+  - Amendment 2026-11-22 (maintainer, AskUserQuestion, one sitting; options quoted verbatim): the PROPOSAL is RULED.
+    - Q-XSZ: "symmetricDifferenceSize (Recommended)" (option A).
+    - Q-SURF: "As PROPOSAL section 1 (Recommended)" (option A).
+    - Q-OPNAME: "xor and invert (Recommended)" (option A).
+    - Q-GATE: "Section 5 as written (Recommended)" (option A).
+    - Where it is recorded: `.handoff/PROPOSAL-word-ops-1.8.md` section 7, `.handoff/SPEC-word-ops-1.8.md` (the one
+      authoritative spec, addenda A1-A6), RESEARCH.md section 23, LEDGER A10. The verdicts below that this
+      amendment does not change stand as written.
   - Verdicts:
     - `xor(mask)` (FastBit64: `xor(other)`): YES. It completes the existing set algebra (`union` /
       `intersect` / `difference`). One word op, no edge cases.
@@ -460,7 +469,8 @@ S0 --> S1 --(release 1.2.1)--> S2 --> S3 + S4 --(1.3.0)--> S4b --(1.4.0)--> S5 -
       names). T0 law: it equals `unionSize - intersectionSize`. The NAME is a cross-package Q-id, Q-XSZ:
       `symmetricDifferenceSize` (matches RoaringSet's long names) vs `xorSize` (matches `xor()`). Rule it once
       for lite-fastbit32, lite-loglogn RoaringSet R2 and lite-o1 BitSet (both ROADMAPs carry the same Q-XSZ
-      note, 2026-11-12).
+      note, 2026-11-12). RULED 2026-11-22, option (A): `symmetricDifferenceSize` (rejected: `xorSize`; split by
+      class family).
     - `findClearRun(k)` / `maxRun`: unchanged, still the RESEARCH 14.2 CANDIDATE (kernel verified; the
       maintainer's RESEARCH 21 re-check agrees). It needs a named consumer; none in the suite uses
       FastBit1024 as a slot pool today (2026-11-12 grep).
@@ -485,9 +495,11 @@ S0 --> S1 --(release 1.2.1)--> S2 --> S3 + S4 --(1.3.0)--> S4b --(1.4.0)--> S5 -
     - `x >>> n` returns uint32, so `shr` needs the trailing `| 0`.
   - Gates per method:
     - a lib-free oracle;
-    - T0 laws (`x.xor(m).xor(m) == x`, `invert(invert(x)) == x`, `xor(x) == 0`);
+    - T0 laws (`x.xor(m).xor(m) == x`, `invert(invert(x)) == x`, `xor(x) == 0`), compared BITWISE (`equalsValue` /
+      `equals`), never `.value ===` (amended 2026-11-22: a value built from a uint32 comes back as its int32 form);
     - a T6 0 B/op lane on the bit-31 / bit-63 words, verified TurboFan;
-    - a must-fail control (a `>>> 0` store must turn the T6 lane red);
+    - a must-fail control (a `>>> 0` store must turn the T6 lane red; amended 2026-11-22: it fails in the
+      `--no-turbo-inlining` child, where the call is not inlined and the uint32 boxes);
     - exact-surface pins (S5QA / BundleShake / Surface) updated in the same unit.
 - **After 1.7.0: lite-utils engine gates (maintainer ruling 2026-11-12, "After 1.7.0 ships (Recommended)").**
   @zakkster/lite-utils 1.0.0 (published 2026-11-12) ships five bash V8-diagnostic tools with fail-closed verdict

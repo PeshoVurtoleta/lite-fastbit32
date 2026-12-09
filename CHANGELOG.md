@@ -3,6 +3,53 @@
 All notable changes to `@zakkster/lite-fastbit32` are documented here. The
 format follows Keep a Changelog; this project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+Program WO (word ops), ruled 2026-11-22 (PROPOSAL section 7, `.handoff/SPEC-word-ops-1.8.md`); targets 1.8.0.
+Additive; the version stamps are unchanged until /release.
+
+### Added
+
+- `FastBit32`: `xor(mask)` (`value ^= mask`), `invert()` (`value = ~value`) and `symmetricDifferenceSize(mask)`
+  (O(1) popcount of `value ^ mask`; the value does not change).
+- `FastBit64`: `xor(other)` (both words), `invert()` (both words) and `symmetricDifferenceSize(other)`; `xor` and
+  `symmetricDifferenceSize` throw the private-name brand `TypeError` for a non-FastBit64 before any write.
+- `FastBit1024`: `symmetricDifferenceSize(other)` ONLY, `size + other.size - 2 * intersectionSize(other)`, exact for
+  any two capacities, the same brand `TypeError` as `intersectionSize`. Nothing in place on FastBit1024: `invert`
+  under a capacity below 1024 would have to mask and rebuild the summaries, and FastBit1024 has no in-place set
+  algebra by design (ROADMAP SC-5 point 4).
+- Representation law: every stored result is an int32 (`^`, `~`), never `>>> 0`. Compare with `equalsValue` /
+  `equals`, not `.value ===` (a value built from a uint32 comes back as its int32 form after `invert()` /
+  `xor`). `symmetricDifferenceSize` is the name ruled Q-XSZ for lite-loglogn RoaringSet R2 and lite-o1 BitSet too.
+- Docs: README (FastBit32 API rows, FastBit1024 section, caveats), llms.txt and the ROADMAP record carry the three
+  members; the bundle sizes stay labelled 1.7.0 until /release re-measures them.
+
+### Testing
+
+- `test/WordOps18.test.mjs`: the node:test oracle family for the three members (45 tests). DETERMINISTIC.
+- Laws compared bitwise in `test/WordOps18.test.mjs` (`xor(m).xor(m)`, `invert().invert()`, `xor(x)` empty, the
+  FastBit1024 count against `unionSize - intersectionSize`); torture T0 checks FastBit1024 `symmetricDifferenceSize`
+  against an independent bit-loop count, symmetric, self == 0; T2 representation rows (an int32 result per lane and
+  per construction form); a T5 floor on xor operations whose mask holds bit 31 (xor31 >= 2500). DETERMINISTIC.
+- T6 FastBit64 lanes: 24 -> 27 (xor, symmetricDifferenceSize, invert+lo/hi), each inlined and in the
+  `--no-turbo-inlining` child. The FastBit32 `--no-turbo-inlining` child has 6 lanes, including xor(M)+serialize,
+  symmetricDifferenceSize(M) and invert+serialize. Gated < 0.1 B/op, verified TurboFan (DETERMINISTIC). G2 qa
+  log, 2026-12-09, node v26.8.2, QUIET host: every new lane 0.000 B/op.
+- Must-fail controls for a `>>> 0` store: `fb32-noinline-invert-u32` and `fb64-noinline-invert-u32` fail in the
+  `--no-turbo-inlining` child. Poison census rows: 12 / 12 (FastBit32) and 14 / 14 (FastBit64), each row checked
+  both ways.
+- d8 pointer-compressed lane: the FastBit64 inlined read window now also asks `symmetricDifferenceSize` and the
+  mutator window also runs `xor` / `invert` (the store window is unchanged); read, store and mutator each read 0
+  scavenges per 1e6 ops [gated <= 2] (DETERMINISTIC; G2 qa log, 2026-12-09, d8 lane). The `--no-turbo-inlining` d8
+  counts are REPORTED: 69 read / 46 store / 0 mutator per 1e6 ops (G2 qa log), inside the spread of the 1.7.0
+  runs (read 68-69, store 45-46, mutator 0); no rise.
+- Torture controls: 55 -> 57 `torture:controls` lines (54 -> 56 named controls plus the unknown-name probe). The
+  control `t7-frame-pin` expect gains a `row threw` guard (strictly stricter: the old expect passed a line with
+  "row threw"). T7 live count 0 in every segment (DETERMINISTIC).
+- Totals: `npm test` at tree 6de1e7e (G1 + G2): 1298 tests, 1296 pass, 0 fail, 2 skip (gate run 2026-12-09, node
+  v26.8.2). The docs unit adds `test/WordOpsDocs.test.mjs` (18 tests, run 2026-12-10). DETERMINISTIC; the release
+  re-measures the total.
+
 ## [1.7.0] - 2026-11-23
 
 ### Added

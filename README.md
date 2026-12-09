@@ -110,7 +110,7 @@ All iteration helpers visit only active bits using the `v &= v - 1` trick to cle
 
 - **Silent wraparound:** JS bitwise shifts apply modulo 32. `add(32)` evaluates as `add(0)`. `add(40)` evaluates as `add(8)`.
 - **Truncation:** Floats and negatives are silently coerced by the bitwise ops (a mutator stores int32; the constructor stores `>>> 0`, so `-1 >>> 0` becomes `4294967295`). `.value` is the 32-bit pattern: int32 after any bit mutator or `set`; uint32 straight from the constructor / `clone` / `fromArray` / `deserialize` (FB-03); `copy` stores `other.value` as-is. Compare with `equalsValue` or `>>> 0`.
-- **Mask and `other` arguments are not checked (S6, SC-3):** a mask op (`hasAll`, `hasAny`, `hasNone`, `union`, `difference`, `intersect`, `countMasked`, `isSubsetOf`) reads an object (a FastBit32 / FastBit64 instance, `{}`) or `undefined` as `0`: `hasAll(set)` is `true`, `intersect(set)` clears the receiver. `equals` and `copy` do not check for a FastBit32 (`copy({})` stores `value = undefined`); `fromArray` does not check for an array (`fromArray(new Set([1, 2]))` clears the receiver); the seven free iterators do not check their mask either (a non-FastBit32 object calls back once with bit -1 or reads as an empty mask; `undefined` throws). Today's outcome, fail-closed in S6; pass `fb.value` as a mask.
+- **Mask and `other` arguments are not checked (S6, SC-3):** a mask op (`hasAll`, `hasAny`, `hasNone`, `union`, `difference`, `intersect`, `xor`, `countMasked`, `symmetricDifferenceSize`, `isSubsetOf`) reads an object (a FastBit32 / FastBit64 instance, `{}`) or `undefined` as `0`: `hasAll(set)` is `true`, `intersect(set)` clears the receiver, `xor(set)` leaves the bits unchanged and `symmetricDifferenceSize(set)` returns `count()` (observed in a run, 2026-12-10, node v26.8.2: `new FastBit32(0b1010).xor(new FastBit32(0b0110)).value` is `10`; `symmetricDifferenceSize` of the same pair is `2`). `xor` stores an int32, so `new FastBit32(0xFFFFFFFF).xor(0).value` is `-1` (the constructor stored `4294967295`). `equals` and `copy` do not check for a FastBit32 (`copy({})` stores `value = undefined`); `fromArray` does not check for an array (`fromArray(new Set([1, 2]))` clears the receiver); the seven free iterators do not check their mask either (a non-FastBit32 object calls back once with bit -1 or reads as an empty mask; `undefined` throws). Today's outcome, fail-closed in S6; pass `fb.value` as a mask.
 - Sanitize inputs upstream if your domain logic requires strict bounds.
 
 ---
@@ -380,7 +380,7 @@ forEachMaskUnion(required, available, bit => console.log('all:', bit));
 
 ## FastBit1024: 32 x 32 pools up to 1024
 
-`FastBit1024` (1.4.0) is a fixed 32 x 32 two-level bitmap: an `Int32Array(32)` plus a "word non-empty" and a "word full" summary and an exact count. Every op is loop-free except forEach/hasAll/hasAny/clear/copy/equals/intersectionSize/unionSize/differenceSize (O(non-empty words)), saveInto/loadFrom (O(image words), and loadFrom rewrites all 32 words; the cold serialize/deserialize reuse them, clone reuses copy) and addRange/removeRange (O(words touched)). 1.6.0 adds save / restore, copy / equals, the three counts, `prevSetBit` and the range ops. It is a separate export with no coupling to `FastBit32`.
+`FastBit1024` (1.4.0) is a fixed 32 x 32 two-level bitmap: an `Int32Array(32)` plus a "word non-empty" and a "word full" summary and an exact count. Every op is loop-free except forEach/hasAll/hasAny/clear/copy/equals/intersectionSize/unionSize/differenceSize/symmetricDifferenceSize (O(non-empty words)), saveInto/loadFrom (O(image words), and loadFrom rewrites all 32 words; the cold serialize/deserialize reuse them, clone reuses copy) and addRange/removeRange (O(words touched)). 1.6.0 adds save / restore, copy / equals, the three counts, `prevSetBit` and the range ops. 1.8.0 adds `symmetricDifferenceSize` (no in-place `xor` / `invert`: FastBit1024 has no in-place set algebra, SC-5). It is a separate export with no coupling to `FastBit32`.
 
 **Two input laws in one package:** FastBit32's hot ops trust the caller (SC-3, open, decided in S6), while FastBit1024 fails closed on every index (a `RangeError`, or a `TypeError` for a Symbol, a BigInt or a null-prototype object; a rejected call writes nothing, though the argument's own conversion (`valueOf` / `toString` / `Symbol.toPrimitive`) still runs once, before the throw; see [SC-3](https://github.com/PeshoVurtoleta/lite-fastbit32/blob/main/ROADMAP.md#sc-3----the-input-law-for-raw-bit-indices-open-decided-in-s6) and [SC-5](https://github.com/PeshoVurtoleta/lite-fastbit32/blob/main/ROADMAP.md#sc-5----fastbit1024-in-this-package-settled-2026-10-10-maintainer)).
 
@@ -398,6 +398,7 @@ forEachMaskUnion(required, available, bit => console.log('all:', bit));
 | `prevSetBit(from)` | index or `-1` | (1.6.0) highest set bit `<= from` (inclusive), loop-free, 0 B/op. `from` in `-1..capacity-1`; `-1` returns `-1`, so `prevSetBit(b - 1)` ends a reverse walk; anything else: `RangeError`. The mirror of `nextSetBit` and of `FastBit32#prevSetBit` |
 | `hasAll(other)`, `hasAny(other)` | `boolean` | `other` must be a FastBit1024 (private-name brand; anything else, a forgery or a Proxy included: `TypeError`; neither method writes to either instance); O(non-empty words), 0 B/op; capacities may differ, answer is exact. `hasAny` is RoaringSet's `intersects` (no alias) |
 | `intersectionSize(other)`, `unionSize(other)`, `differenceSize(other)` | `number` | (1.6.0) the count of A AND B, A OR B, A AND NOT B (RoaringSet's names); O(non-empty words), 0 B/op; same brand `TypeError`. Exact for any two capacities (RoaringSet throws `RangeError` on a universe mismatch; these do not) |
+| `symmetricDifferenceSize(other)` | `number` | (1.8.0) the count of A XOR B, exactly `size + other.size - 2 * intersectionSize(other)`; O(non-empty words of both), one intersection walk; neither set changes; same brand `TypeError`. Exact for any two capacities |
 | `copy(other)`, `equals(other)` | `this` / `boolean` | (1.6.0) `copy` overwrites words and summaries (no rebuild); a differing capacity is accepted only when every set bit of `other` fits, else `RangeError` and nothing is written. `equals` is exact across capacities. O(non-empty words), 0 B/op; same brand `TypeError` |
 | `clone()` | `FastBit1024` | (1.6.0) COLD, allocates: same capacity, same bits |
 | `addRange(lo, hi)`, `removeRange(lo, hi)` | `this` | (1.6.0) set / clear bits `lo..hi-1`: HALF-OPEN `[lo, hi)`, `0 <= lo <= hi <= capacity` (integers, else `RangeError` before any write); `lo === hi` is a no-op. A Symbol or BigInt `lo` throws `TypeError`; so does such an `hi` when `lo` passes its check. O(words touched), 0 B/op |
@@ -407,13 +408,13 @@ forEachMaskUnion(required, available, bit => console.log('all:', bit));
 | `serialize()`, `FastBit1024.deserialize(src, offset = 0)` | `Int32Array` / `FastBit1024` | (1.6.0) COLD, allocate: a fresh image / a new set whose capacity is the image's (throws as `loadFrom`) |
 | `forEach(cb)`, `clear()` | `this` | O(k + non-empty words) / O(non-empty words). forEach reads each word once (a snapshot): to mutate during the walk, use the `nextSetBit` cursor |
 
-Underscore fields (`_cap`, `_n`, `_active`, `_full`, `_data`) are internal; writing them voids invariants I1-I4. `hasAll`, `hasAny`, `copy`, `equals`, `intersectionSize`, `unionSize` and `differenceSize` check a private-name brand on their argument, and `saveInto` checks its receiver (1.7.0; every other method reads `this` unchecked (`clone` throws the brand TypeError through its checked `copy`)): subclass instances pass; `null`, a primitive, a FastBit32, an `Object.create(FastBit1024.prototype)` forgery, a Proxy and a FastBit1024 from a second installed copy of the package all throw `TypeError`.
+Underscore fields (`_cap`, `_n`, `_active`, `_full`, `_data`) are internal; writing them voids invariants I1-I4. `hasAll`, `hasAny`, `copy`, `equals`, `intersectionSize`, `unionSize`, `differenceSize` and `symmetricDifferenceSize` check a private-name brand on their argument, and `saveInto` checks its receiver (1.7.0; every other method reads `this` unchecked (`clone` throws the brand TypeError through its checked `copy`)): subclass instances pass; `null`, a primitive, a FastBit32, an `Object.create(FastBit1024.prototype)` forgery, a Proxy and a FastBit1024 from a second installed copy of the package all throw `TypeError`.
 
 **Ranges are half-open.** `addRange` / `removeRange` take `[lo, hi)`; `FastBit32.countRange` and `FastBit32.rangeMask` are INCLUSIVE `[start, end]`.
 
 **Shared memory.** An `Int32Array` over a `SharedArrayBuffer` is accepted by `loadFrom` / `deserialize`. Under a concurrent writer I1-I4 hold (no bit at or above the capacity is ever stored); the content is an unspecified (torn) image.
 
-**RoaringSet name map.** `intersectionSize` / `unionSize` / `differenceSize` use RoaringSet's names; `hasAny` is RoaringSet's `intersects` (no alias).
+**RoaringSet name map.** `intersectionSize` / `unionSize` / `differenceSize` use RoaringSet's names; `hasAny` is RoaringSet's `intersects` (no alias). `symmetricDifferenceSize` is the name ruled Q-XSZ (2026-11-22) for lite-loglogn RoaringSet R2 and lite-o1 BitSet too.
 
 Pool recipe (lowest-slot reuse, double release caught):
 
@@ -667,6 +668,8 @@ entity.hasAll(sig);   // the hot check: two int32 ANDs, no Map lookup, no alloca
 | `.union(mask)` | `this` | Bitwise OR -- add all bits in mask. |
 | `.difference(mask)` | `this` | Bitwise AND NOT -- remove all bits in mask. |
 | `.intersect(mask)` | `this` | Bitwise AND -- keep only bits present in both. |
+| `.xor(mask)` | `this` | (1.8.0) Bitwise XOR -- flip every bit present in mask (`value ^= mask`). Stores an int32 (never `>>> 0`): compare with `equalsValue`, not `.value ===`. |
+| `.invert()` | `this` | (1.8.0) Bitwise NOT -- flip all 32 bits (`value = ~value`). Stores an int32; `invert().invert()` is the same set, so compare with `equalsValue`, not `.value ===` (a value built from a uint32 comes back as its int32 form). |
 
 ### Advanced Helpers
 
@@ -675,6 +678,7 @@ entity.hasAll(sig);   // the hot check: two int32 ANDs, no Map lookup, no alloca
 | `.count()` | `number` | O(1) popcount -- number of active bits (0-32). |
 | `.countMasked(mask)` | `number` | O(1) popcount within a masked region. |
 | `.countRange(start, end)` | `number` | O(1) popcount within INCLUSIVE range `[start, end]` -- FastBit1024 `addRange` / `removeRange` are half-open `[lo, hi)`. |
+| `.symmetricDifferenceSize(mask)` | `number` | (1.8.0) O(1) popcount of `value ^ mask`: the number of bits set in exactly one of the value and `mask` (= `count() + popcount(mask) - 2 * countMasked(mask)`). The value does not change. |
 | `.lowest()` | `number` | O(1) index of least significant active bit. `-1` if empty. |
 | `.highest()` | `number` | O(1) index of most significant active bit. `-1` if empty. |
 | `.nextClearBit()` | `number` | O(1) index of least significant **clear** bit. `-1` if full. Zero-alloc pool slot lookup. |
@@ -745,7 +749,7 @@ entity.hasAll(sig);   // the hot check: two int32 ANDs, no Map lookup, no alloca
 
 ## Testing
 
-`npm test` runs 1250 tests (node:test, 171 suites; 1248 pass, 2 skip: the V8 11-13 row and the torture-log row that runs only with FB64_TORTURE_LOG set; DETERMINISTIC; run 2026-11-23, Node v26.8.2). The package scripts:
+`npm test` runs 1298 tests at tree 6de1e7e (node:test, 182 suites; 1296 pass, 2 skip: the V8 11-13 row and the torture-log row that runs only with FB64_TORTURE_LOG set; DETERMINISTIC; gate run 2026-12-09, Node v26.8.2); the 1.8.0 docs unit adds `test/WordOpsDocs.test.mjs` (18 tests, run 2026-12-10), and the release re-measures the total. The package scripts:
 
 | Script | What it does |
 |---|---|
