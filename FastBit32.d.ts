@@ -687,7 +687,7 @@ export function forEachMaskUnion(
  * via `capacity`, for slot pools and dense id sets. Storage is an `Int32Array(32)`
  * plus two 32-bit summaries (`_active`: word non-empty; `_full`: word all ones) and
  * an exact count, kept up to date by every mutator. Every op is loop-free except
- * forEach/hasAll/hasAny/clear/copy/equals/intersectionSize/unionSize/differenceSize (O(non-empty words)),
+ * forEach/hasAll/hasAny/clear/copy/equals/intersectionSize/unionSize/differenceSize/symmetricDifferenceSize (O(non-empty words)),
  * saveInto/loadFrom (O(image words), and loadFrom rewrites all 32 words; the cold
  * serialize/deserialize reuse them, clone reuses copy) and addRange/removeRange
  * (O(words touched)). No coupling to
@@ -705,7 +705,7 @@ export function forEachMaskUnion(
  * Underscore fields (`_cap`, `_n`, `_active`, `_full`, `_data`) are internal;
  * writing them voids invariants I1-I4.
  *
- * `hasAll`/`hasAny`/`copy`/`equals`/`intersectionSize`/`unionSize`/`differenceSize` check a
+ * `hasAll`/`hasAny`/`copy`/`equals`/`intersectionSize`/`unionSize`/`differenceSize`/`symmetricDifferenceSize` check a
  * private-name brand on their argument, and only `saveInto` checks its RECEIVER (1.7.0); every
  * other method reads `this` unchecked (`FastBit1024.prototype.isFull.call({})` is `true`;
  * `clone` throws the brand TypeError through its checked `copy`).
@@ -823,7 +823,7 @@ export class FastBit1024 {
      *   `{}`, a FastBit32, a Proxy, an `Object.create(FastBit1024.prototype)` forgery,
      *   or an instance from a second installed copy of the package. A subclass instance
      *   passes. Every method that takes another set (`copy`, `equals`, `hasAll`, `hasAny`,
-     *   `intersectionSize`, `unionSize`, `differenceSize`)
+     *   `intersectionSize`, `unionSize`, `differenceSize`, `symmetricDifferenceSize`)
      *   uses the same brand; `hasAll` / `hasAny` write to neither instance.
      */
     hasAll(other: FastBit1024): boolean;

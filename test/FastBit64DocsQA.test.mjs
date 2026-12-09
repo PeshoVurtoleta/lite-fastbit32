@@ -350,6 +350,7 @@ describe('D FastBit64 GC claims', () => {
         assert.ok(m, 'CHANGELOG: lane line');
         assert.equal(Number(m[1]), 24);
         assert.equal(LANES_170.length, 24);
+        assert.equal(new Set(LANES_170).size, 24, 'duplicate 1.7.0 lane name');
         assert.deepEqual(LANES_170.filter((n) => !SHIPPED_LANES.includes(n)), [], '1.7.0 lanes missing from the T6 lane table');
         assert.equal(FB64_LANES.filter((l) => l.control).length, 1);
     });
@@ -363,6 +364,7 @@ describe('D FastBit64 GC claims', () => {
         assert.equal(Number(m[2]), 54, 'total controls at 1.7.0');
         assert.equal(Number(m[3]), 9, 'FastBit64 controls at 1.7.0');
         assert.equal(fb64.length, 9);
+        assert.equal(new Set(fb64).size, 9, 'duplicate 1.7.0 FastBit64 control name');
         assert.deepEqual(fb64.filter((n) => !CONTROL_NAMES.includes(n)), [], '1.7.0 FastBit64 controls missing from the registry');
         // T7-FIX (2026-11-19): the one non-FastBit64 control added between 1.6.1 and 1.7.0, named on the same line.
         const otherAdded = ['t7-frame-pin'];
