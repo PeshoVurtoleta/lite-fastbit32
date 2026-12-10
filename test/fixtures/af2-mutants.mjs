@@ -18,7 +18,7 @@
 //   node ~/.claude/hooks/quiet-lock.mjs run "fastbit32 af2 mutants" -- node test/fixtures/af2-mutants.mjs
 // Env: AF2_MUT_ROOT (scratch root; default <tmpdir>/fastbit32-af2-mut), AF2_JOBS (default 2).
 // AF2_ONLY=<id,id> runs a subset (plus the control). Flag: --new-only skips the old lane. AF2_DUMP=<id> prints that mutant's red-row TAP blocks.
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
     readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, cpSync, symlinkSync
@@ -26,6 +26,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute, sep, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { runGroup } from '../witness/child-cap.mjs';
 
 export const JS = 'FastBit32.js', DTS = 'FastBit32.d.ts', PKG = 'package.json';
 export const NEW_FILES = ['test/AF2Pins.test.mjs', 'test/AF2Rows.test.mjs', 'test/Hygiene.test.mjs'];
@@ -196,21 +197,20 @@ async function main() {
     };
     const env = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1', NODE_OPTIONS: '', GIT_DIR: join(ROOT, '.git'), GIT_OPTIONAL_LOCKS: '0' };
     delete env.NODE_TEST_CONTEXT;
-    const lane = (dir, files, what) => new Promise((res, rej) => {
-        const p = spawn(process.execPath, ['--test', '--test-reporter=tap', ...files], { cwd: dir, env });
-        let out = '';
-        const kill = setTimeout(() => { p.kill('SIGKILL'); rej(new Error(what + ': timeout')); }, 20 * 60 * 1000);
-        p.stdout.on('data', (d) => { out += d; });
-        p.stderr.on('data', (d) => { out += d; });
-        p.on('close', (code) => {
-            clearTimeout(kill);
+    const LANE_CAP_MS = 1200000;   // 20 min per lane (as before), now a whole-group kill
+    // one `node --test` lane in its own process group: at the cap the WHOLE group (the runner and every
+    // test file child) is killed (U10); a timeout is named first (U1), a spawn error by its code (U2, F7).
+    const lane = (dir, files, what) => runGroup(process.execPath, ['--test', '--test-reporter=tap', ...files],
+        { capMs: LANE_CAP_MS, cwd: dir, env }).then((r) => new Promise((res, rej) => {
+            if (r.timedOut) return rej(new Error(what + ': timed out after ' + LANE_CAP_MS + ' ms (process group killed)'));
+            if (r.error) return rej(new Error(what + ': spawn error ' + (r.error.code || 'no-code') + ' ' + r.error.message));
+            const code = r.status, out = r.stdout + r.stderr;
             const t = parseTap(out);
             if (!(t.tot.tests > 0)) return rej(new Error(what + ': empty verdict (no tests in the TAP stream); exit ' + code + '\n' + out.slice(-800)));
             const counted = [...t.rows.values()].filter((r) => r.ft !== 'cancelledByParent').length;
             if (counted !== t.tot.fail) return rej(new Error(what + ': parsed ' + counted + ' failing rows, TAP says fail ' + t.tot.fail));
             res({ code, ...t });
-        });
-    });
+        }));
     const job = async (id, edits) => {
         const dir = tree(id, edits);
         try {

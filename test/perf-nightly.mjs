@@ -42,7 +42,7 @@ import { tmpdir, loadavg, cpus, arch, platform } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  K, MAJORITY, ROUND_TIMEOUT_MS, HARNESS_FILES, spawnRoundDefault, roundRecord, decide,
+  K, MAJORITY, HARNESS_FILES, spawnRoundDefault, spawnRoundAt, roundRecord, decide,
 } from './witness-release.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -53,7 +53,8 @@ export const ORDER = 'ABBAABBAAB';              // round i: even -> A B, odd -> 
 export const CONTROL_OP = 'countMasked';
 export const CONTROL_KEY = 'FLAT countMasked (density)';
 export const PARITY_PAIRS = 4096;
-// sha256 in night.json: the library + the 4 harness files (a change restarts CAL-1).
+// sha256 in night.json: the library + the 5 harness files (the 4 HARNESS_FILES +
+// this file; a change restarts CAL-1).
 export const SHA_FILES = ['FastBit32.js', ...HARNESS_FILES, 'test/perf-nightly.mjs'];
 // the slowed root: these 3 files, same relative layout (witness.mjs finds
 // witness/run-one.mjs beside it; run-one.mjs imports ../../FastBit32.js).
@@ -153,14 +154,12 @@ export async function buildSlowedRoot(opts = {}) {
 /**
  * spawnArm(arm: 'A'|'B', env: object, round: number, witness: string) -> spawnSync result.
  * Arm A is gate:release's own spawnRoundDefault (the live test/witness.mjs); arm B
- * is the same call (same options) on the slowed root's witness.mjs.
+ * is gate:release's spawnRoundAt (the same supervisor, cap and options) on the
+ * slowed root's witness.mjs: a timeout kills the round's whole process group.
  */
 export function spawnArm(arm, env, round, witness) {
   if (arm === 'A') return spawnRoundDefault(env);
-  return spawnSync(process.execPath, [witness], {
-    env, encoding: 'utf8', timeout: ROUND_TIMEOUT_MS, killSignal: 'SIGTERM',
-    maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
-  });
+  return spawnRoundAt(witness, env);
 }
 
 /**

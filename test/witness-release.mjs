@@ -22,8 +22,10 @@
  *                 exactly one FAILURES entry, the `NOISE HOT` cap;
  *   status 0/1 -> valid round, one verdict per row;
  *   HARNESS    -> the gate exits 1 and STOPS (no further rounds):
- *                 a status not in 0/1/2 or null; a timeout (ROUND_TIMEOUT_MS) or a
- *                 signal; no `witness FAST done` line, or CALIBRATE in it; an
+ *                 a status not in 0/1/2 or null; a timeout (status 124: the round's
+ *                 process group was killed at ROUND_TIMEOUT_MS; ETIMEDOUT: the outer
+ *                 cap ROUND_TIMEOUT_MS + OUTER_GRACE_MS, the supervisor did not stop)
+ *                 or a signal; no `witness FAST done` line, or CALIBRATE in it; an
  *                 unparsed line, a duplicate key, a missing or unknown row; the
  *                 FAILURES count differs from the count of FAIL lines; a
  *                 malformed, misaligned or non-finite value (a malformed slope
@@ -94,9 +96,10 @@
  * Known weaknesses (expected, from logs; METHODOLOGY): the rounds are serial on
  * one host, so they are correlated -- in the low-NOISE state the gate still
  * false-fails ~21%; a marginal (~0.15 ns) select step is missed 50-73% of the
- * time (a single run: 50-63%) -- one reason select is REPORTED, not gated. A
- * per-round timeout kills witness.mjs, not a run-one.mjs child it is waiting
- * on; that child is a single short cell and exits on its own.
+ * time (a single run: 50-63%) -- one reason select is REPORTED, not gated.
+ * A round runs under test/witness/child-cap.mjs (spawnRoundAt): witness.mjs is in
+ * its own process group, and a per-round timeout kills the WHOLE group, so a
+ * run-one.mjs child witness.mjs is waiting on dies with it (no orphan).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -106,18 +109,22 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve, isAbsolute } from 'node:path';
 import { loadavg } from 'node:os';
 import { CONST_OPS } from './witness.mjs';
+import { TIMEOUT_EXIT } from './witness/child-cap.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const WITNESS = join(HERE, 'witness.mjs');
+const CHILD_CAP = join(HERE, 'witness', 'child-cap.mjs');
 
 // --- FROZEN gate constants (fixed before any run; plan-release-gate.md) -----
 export const K = 5;                           // rounds per release
 export const MAJORITY = 3;                    // strict majority of K
 export const ROUND_TIMEOUT_MS = 120000;       // FAST is ~14 s; a hung round is HARNESS
+// the outer spawnSync cap on child-cap.mjs: past capMs + this, the supervisor itself hung.
+export const OUTER_GRACE_MS = 15000;
 export const STAMP_FILE = '.gate-release.json';
 // hashed into the stamp next to package.json files[]: the gate's own harness.
-export const HARNESS_FILES = ['test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs'];
+export const HARNESS_FILES = ['test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs', 'test/witness/child-cap.mjs'];
 
 // --- the 69-row census of a FAST round --------------------------------------
 const FB1024_ROWS = ['acquire', 'nextClearBit', 'lowest', 'highest', 'has'];
@@ -325,12 +332,18 @@ export function parseRound(stdout, status) {
 }
 
 /**
- * spawnSync result -> round record. Pure. A spawn error (ETIMEDOUT at
- * ROUND_TIMEOUT_MS), a signal or a null status is a HARNESS round.
+ * spawnSync result (spawnRoundAt) -> round record. Pure. HARNESS, each timeout named
+ * first: status 124 (child-cap killed the round's process group at capMs); ETIMEDOUT
+ * (the outer cap capMs + OUTER_GRACE_MS: the supervisor itself did not stop). Then any
+ * other spawn error, a signal or a null status is a HARNESS round.
+ * @param {object} r
+ * @param {number} [capMs]  the round cap the result was spawned with (ROUND_TIMEOUT_MS)
  */
-export function roundRecord(r) {
+export function roundRecord(r, capMs = ROUND_TIMEOUT_MS) {
   const harness = (why) => ({ status: r && r.status !== undefined ? r.status : null, kind: 'harness', why, rows: new Map(), noise: null, secs: NaN, fails: 0 });
   if (!r || typeof r !== 'object') return harness('no spawn result');
+  if (r.status === TIMEOUT_EXIT) return harness(`timed out after ${capMs} ms (round process group killed)`);
+  if (r.error && r.error.code === 'ETIMEDOUT') return harness(`timed out after ${capMs + OUTER_GRACE_MS} ms (outer cap: the supervisor did not stop)`);
   if (r.error) return harness(`spawn error: ${r.error.code || r.error.message || String(r.error)} (timeout ${ROUND_TIMEOUT_MS} ms)`);
   if (r.signal) return harness(`killed by ${r.signal} (timeout ${ROUND_TIMEOUT_MS} ms or a signal)`);
   const stdout = typeof r.stdout === 'string' ? r.stdout : (r.stdout && typeof r.stdout.toString === 'function' && !Array.isArray(r.stdout) ? r.stdout.toString('utf8') : null);
@@ -525,12 +538,23 @@ function keepOpen(dir, mkdir) {
 }
 
 // --- the driver -----------------------------------------------------------------
-/** The default round: one `WITNESS_FAST=1 node test/witness.mjs` process. */
-export function spawnRoundDefault(env) {
-  return spawnSync(process.execPath, [WITNESS], {
-    env, encoding: 'utf8', timeout: ROUND_TIMEOUT_MS, killSignal: 'SIGTERM',
+/**
+ * One round of `witness` (a witness.mjs path) under test/witness/child-cap.mjs:
+ * witness.mjs runs in its own process group, killed WHOLE at capMs (exit 124, see
+ * roundRecord); a child exit 0/1/2, its stdout and a child signal pass through
+ * unchanged. spawnSync's own timeout (capMs + OUTER_GRACE_MS) is only the backstop
+ * for a supervisor that did not stop (its SIGTERM handler SIGKILLs the group).
+ */
+export function spawnRoundAt(witness, env, capMs = ROUND_TIMEOUT_MS) {
+  return spawnSync(process.execPath, [CHILD_CAP, String(capMs), process.execPath, witness], {
+    env, encoding: 'utf8', timeout: capMs + OUTER_GRACE_MS, killSignal: 'SIGTERM',
     maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'inherit'],
   });
+}
+
+/** The default round: one `WITNESS_FAST=1 node test/witness.mjs` process (spawnRoundAt). */
+export function spawnRoundDefault(env) {
+  return spawnRoundAt(WITNESS, env);
 }
 
 /**

@@ -269,7 +269,7 @@ describe('A4 package.json', () => {
 // ---- addendum 2: stamp, in a temp dir (no spawning) ----
 describe('addendum 2 stamp (--if-stale)', () => {
   const SHIPPED = ['FastBit32.js', 'README.md'];
-  const HARNESS = ['test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs'];
+  const HARNESS = M.HARNESS_FILES;
   const dirs = [];
   function mk() {
     const d = realpathSync(mkdtempSync(join(tmpdir(), 'fb32-stamp-')));
@@ -328,7 +328,7 @@ describe('addendum 2 stamp (--if-stale)', () => {
 
 describe('addendum 5 stamp: package.json hash, runRelease stamp lifecycle', () => {
   const SHIPPED = ['FastBit32.js', 'README.md'];
-  const HARNESS = ['test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs'];
+  const HARNESS = M.HARNESS_FILES;
   const dirs = [];
   const PJ = (v) => JSON.stringify({ name: 't', version: v, files: SHIPPED });
   function mk() {
@@ -402,7 +402,7 @@ describe('addendum 5 stamp: package.json hash, runRelease stamp lifecycle', () =
 
 describe('addendum 5b stamp: node, exit, edit during the run', () => {
   const SHIPPED = ['FastBit32.js', 'README.md'];
-  const HARNESS = ['test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs'];
+  const HARNESS = M.HARNESS_FILES;
   const dirs = [];
   function mk() {
     const d = realpathSync(mkdtempSync(join(tmpdir(), 'fb32-stamp5b-')));

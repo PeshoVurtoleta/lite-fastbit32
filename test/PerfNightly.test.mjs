@@ -214,10 +214,10 @@ test('A1 nightJson: every P-7 key, K = 5, MAJORITY = 3, schema, order, per-arm a
   const need = ['schema', 'commit', 'ref', 'run_id', 'run_attempt', 'trigger', 'os', 'arch', 'cpus', 'cpuModel', 'node', 'v8',
     'loadBefore', 'loadAfter', 'K', 'MAJORITY', 'order', 'arms', 'control', 'verdict', 'decisive', 'reason'];
   for (const k of need) assert.ok(k in j, 'night.json lacks ' + k);   // kills: a dropped P-7 key
-  // the SPEC calls the hashes "sha256 of FastBit32.js + the 4 harness files"; accept either key name
+  // the SPEC calls the hashes "sha256 of FastBit32.js + the 5 harness files"; accept either key name
   const shas = j.shas || j.sha256;
   assert.ok(shas && typeof shas === 'object', 'no sha map (shas / sha256)');
-  for (const f of ['FastBit32.js', 'test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs']) {
+  for (const f of ['FastBit32.js', 'test/witness.mjs', 'test/witness/run-one.mjs', 'test/witness-release.mjs', 'test/witness/child-cap.mjs']) {
     assert.equal(shas[f], sha256('file:' + join(ROOT, f)), 'sha for ' + f);   // kills: hash of the wrong file / null sha
   }
   assert.equal(j.schema, SCHEMA);
@@ -279,7 +279,7 @@ test('A1 rowStats: counted vs host vs demoted, spreadN per record, from stdout t
   // round 2 (index 1): teeth row FAILs in ONE round -> that round is demoted (decide) and counts as host share.
   const tk = 'RED foilSet (density)';
   const results = [roundOut([], 'ok', 0), roundOut([tk], 'ok', 1), roundOut([SPEC_CONTROL_KEY], 'ok', 2), roundOut([SPEC_CONTROL_KEY], 'ok', 3), roundOut([SPEC_CONTROL_KEY], 'ok', 4)];
-  const recs = results.map(roundRecord);
+  const recs = results.map((r) => roundRecord(r));
   const d = decide(recs);
   assert.deepEqual(d.demoted, [1]);
   const st = rowStats(recs, results.map((r) => r.stdout), d);

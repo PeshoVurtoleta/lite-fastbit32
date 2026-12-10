@@ -90,6 +90,7 @@ function mkPkg() {
   copyFileSync(join(HERE, 'witness.mjs'), join(pkg, 'test', 'witness.mjs'));
   copyFileSync(join(HERE, 'witness-release.mjs'), join(pkg, 'test', 'witness-release.mjs'));
   writeFileSync(join(pkg, 'test', 'witness', 'run-one.mjs'), FAKE);
+  copyFileSync(join(HERE, 'witness', 'child-cap.mjs'), join(pkg, 'test', 'witness', 'child-cap.mjs'));
   writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: 'tmp-pkg', type: 'module', files: PKG.files }));
   for (const f of PKG.files) writeFileSync(join(pkg, f), 'stub ' + f + '\n');
   return pkg;
