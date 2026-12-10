@@ -53,12 +53,12 @@ test('A3 parseSeeds: wrong count / out of range / junk -> null', () => {
     for (const s of bad) assert.equal(parseSeeds(s), null, 'must reject ' + JSON.stringify(s)); // mutants: no count check, <= 2**32, parseInt
 });
 
-test('A3 parseNightlyCycles: multiple of 1024 in [8192, 65536]', () => {
+test('A3 parseNightlyCycles: multiple of 1024 in [8192, 16384]', () => {
     assert.equal(parseNightlyCycles('8192'), 8192);   // mutant: lower bound exclusive
-    assert.equal(parseNightlyCycles('65536'), 65536); // mutant: upper bound exclusive
-    assert.equal(parseNightlyCycles('16384'), 16384);
-    for (const s of ['4096', '16000', '66560', '7168', '0', '', '8192.0', '1e4', ' 8192', '131072', '-8192', '65537', '0x2000']) {
-        assert.equal(parseNightlyCycles(s), null, 'must reject ' + JSON.stringify(s)); // mutant: reuses the harness range [4096, 131072]
+    assert.equal(parseNightlyCycles('16384'), 16384); // mutant: upper bound exclusive
+    // az C7: the ceiling is 16384 (R2). Fails on HEAD (upper bound 65536 accepts 32768 / 65536).
+    for (const s of ['4096', '16000', '66560', '7168', '0', '', '8192.0', '1e4', ' 8192', '131072', '-8192', '65537', '0x2000', '17408', '32768', '65536']) {
+        assert.equal(parseNightlyCycles(s), null, 'must reject ' + JSON.stringify(s)); // mutant: reuses the harness range [4096, 131072] or keeps 65536
     }
 });
 
@@ -125,10 +125,10 @@ test('A3 / S-4 CLI seeds: bad SEEDS_IN or SOAK_CYCLES_IN exits 1', () => {
         assert.equal(r.status, 1, 'SEEDS_IN=' + s); // mutant: CLI ignores parseSeeds null
         assert.match(r.stderr, new RegExp('^soak-lane seeds: SEEDS_IN must be exactly 3 decimal uint32 \\(space or comma separated\\), got ' + esc(JSON.stringify(s)) + '$', 'm'), 'SEEDS_IN=' + s); // mutant: exits 1 for another reason (crash)
     }
-    for (const c of ['4096', '16000', '66560', '1e4']) {
+    for (const c of ['4096', '16000', '66560', '1e4', '32768', '65536']) { // az C7: 32768 / 65536 fail on HEAD (ceiling was 65536)
         const r = ran(seedsCli({ SEEDS_IN: '1 2 3', SOAK_CYCLES_IN: c }), CAP_MS);
         assert.equal(r.status, 1, 'SOAK_CYCLES_IN=' + c); // mutant: wrong range in the CLI
-        assert.match(r.stderr, new RegExp('^soak-lane seeds: SOAK_CYCLES_IN must be a decimal multiple of 1024 in \\[8192, 65536\\] \\(nightly default \\d+\\), got ' + esc(JSON.stringify(c)) + '$', 'm'), 'SOAK_CYCLES_IN=' + c);
+        assert.match(r.stderr, new RegExp('^soak-lane seeds: SOAK_CYCLES_IN must be a decimal multiple of 1024 in \\[8192, 16384\\] \\(nightly default \\d+\\), got ' + esc(JSON.stringify(c)) + '$', 'm'), 'SOAK_CYCLES_IN=' + c);
     }
 });
 

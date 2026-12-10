@@ -48,14 +48,26 @@ function childEnv() {
     const env = { ...process.env };
     delete env.NODE_OPTIONS;
     delete env.TORTURE_SEED;
+    delete env.FASTBIT_CONTROL_CAP_MS;
+    delete env.FASTBIT_CRASH_SCRIPT;
+    delete env.FASTBIT_CRASH_MARK;
     return env;
+}
+
+// U1: a capped child that is killed is a NAMED failure, checked before anything else.
+// RUNNER_CAP_MS = CONTROL_CAP_MS (600000) + 120000, so the runner's own named
+// "timed out after <cap> ms" line fires before this outer cap does.
+const TORTURE_CAP_MS = 600000;
+const RUNNER_CAP_MS = 720000;
+function assertNotTimedOut(r, cap) {
+    if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after ' + cap + ' ms');
 }
 
 function runControl(name) {
     return spawnSync(process.execPath, [...TORTURE_FLAGS, ENTRY], {
         env: { ...childEnv(), TORTURE_CONTROL: name, TORTURE_FAST: '1' },
         encoding: 'utf8',
-        timeout: 600000
+        timeout: TORTURE_CAP_MS
     });
 }
 
@@ -67,6 +79,7 @@ const RUNNER_SKIP = V8_MAJOR < 11 ? 'V8 ' + V8_VERSION + ' < 11 (Node 18 leg): t
 describe('T6 control on this V8 (child torture.mjs, TORTURE_CONTROL=bop-box)', () => {
     it('V8 11-13: refused with the named reason, exit 1, no "FAIL T6"', { skip: OLD_SKIP }, () => {
         const r = runControl('bop-box');
+        assertNotTimedOut(r, TORTURE_CAP_MS);
         assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
         assert.strictEqual(r.status, 1, 'want exit 1, got ' + r.status + ' signal=' + r.signal + '; stderr: ' + r.stderr.slice(-600));
         assert.match(r.stderr, /targets T6, which is skipped here: T6 SKIP/);
@@ -81,7 +94,8 @@ describe('T6 control on this V8 (child torture.mjs, TORTURE_CONTROL=bop-box)', (
 // control still bites where T6 runs); on V8 11-13 it must skip, counted.
 describe('controls-runner bop-box on this V8 (child controls-runner.mjs)', () => {
     it('V8 >= 14: spawned and ok, no SKIP; V8 11-13: a counted named SKIP; exit 0 either way', { skip: RUNNER_SKIP }, () => {
-        const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, 'bop-box'], { env: childEnv(), encoding: 'utf8', timeout: 600000 });
+        const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, 'bop-box'], { env: childEnv(), encoding: 'utf8', timeout: RUNNER_CAP_MS });
+        assertNotTimedOut(r, RUNNER_CAP_MS);
         assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
         assert.strictEqual(r.status, 0, 'want exit 0, got ' + r.status + ' signal=' + r.signal + '; stderr: ' + r.stderr.slice(-600));
         if (V8_MAJOR >= 14) {

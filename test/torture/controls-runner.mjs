@@ -7,12 +7,33 @@
 //
 // A control may also carry `expect` (a RegExp): its stderr must match it, so a
 // control that must fail for ONE reason cannot pass by failing for another.
+// Every non-cheap control carries one (controls.mjs nonCheapNoExpect).
 // A control may carry `nodeFlags` (an array): appended after NODE_FLAGS for its
 // child only (t7-frame-pin: --jitless).
+//
+// F1 (burst ay G1): each child runs under its own wall cap. R1 (burst az): the
+// cap is controlCapMs(control.tiers, SOAK_SEGMENTS) (controls.mjs): CONTROL_CAP_MS
+// (nominal 600000), or for a control whose tiers include T7
+// max(CONTROL_CAP_MS, SOAK_SEGMENTS x SOAK_SEG_BUDGET_MS), so it scales with
+// TORTURE_SOAK_CYCLES. R3: FASTBIT_CONTROL_CAP_MS (a plain decimal
+// 1..999999999, else exit 2) REPLACES the computed cap for every control, raise
+// or lower. The spawn result is read BEFORE the exit / FAIL / expect checks, in
+// this order: a cap kill prints
+// "[control <name>] timed out after <cap> ms -> BAD" (that control's cap), any
+// other spawn error "spawn error <code>", a signal death "killed by signal <S>"
+// -- all BAD, never ok (U1, U2). The does-not-exist probe gets the same checks
+// under CONTROL_CAP_MS (or the override). The cap SIGTERMs
+// the torture.mjs child only; a grandchild it spawned is not group-killed.
 //
 // node --allow-natives-syntax --expose-gc --min-semi-space-size=4 --max-semi-space-size=4 test/torture/controls-runner.mjs [name ...]
 // With control names as arguments only those run (an unknown name exits 2);
 // with none, every control runs.
+//
+// node ... test/torture/controls-runner.mjs --caps [name ...]
+// Validates the names and FASTBIT_CONTROL_CAP_MS exactly as above (exit 2), then
+// prints one stderr line per named control (every control when none is named),
+// in that order, "[control <name>] cap <ms> ms", and exits 0. Nothing is spawned
+// and the T6 floor is not probed.
 //
 // CI-5, maintainer ruling 2026-11-05: "T6 needs V8 >= 14; named SKIP". Below V8
 // 14 a control whose tiers include T6 is not spawned (torture.mjs would refuse it
@@ -22,24 +43,55 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { CONTROLS, CONTROL_NAMES } from './controls.mjs';
+import { CONTROLS, CONTROL_NAMES, CONTROL_CAP_MS, SOAK_SEGMENTS, controlCapMs } from './controls.mjs';
 import { t6Floor } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENTRY = join(HERE, '..', 'torture.mjs');
 const NODE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
 
-function runControl(name, extra = []) {
-    return spawnSync(process.execPath, [...NODE_FLAGS, ...extra, ENTRY], {
-        env: { ...process.env, TORTURE_CONTROL: name, TORTURE_FAST: '1' },
-        encoding: 'utf8'
-    });
-}
-
-const ARGS = process.argv.slice(2);
+const CAPS_MODE = process.argv[2] === '--caps';
+const ARGS = process.argv.slice(CAPS_MODE ? 3 : 2);
 for (const a of ARGS) {
     if (!CONTROLS[a]) { console.error('controls-runner: unknown control "' + a + '" (known: ' + CONTROL_NAMES.join(', ') + ')'); process.exit(2); }
 }
+const CAP_ENV = process.env.FASTBIT_CONTROL_CAP_MS;
+if (CAP_ENV !== undefined && !/^[1-9]\d{0,8}$/.test(CAP_ENV)) {
+    console.error('controls-runner: FASTBIT_CONTROL_CAP_MS must be a plain decimal 1..999999999 (ms), got "' + CAP_ENV + '"');
+    process.exit(2);
+}
+const CAP_OVERRIDE = CAP_ENV === undefined ? null : Number(CAP_ENV);
+
+function capFor(control) {
+    return CAP_OVERRIDE !== null ? CAP_OVERRIDE : controlCapMs(control.tiers, SOAK_SEGMENTS);
+}
+
+if (CAPS_MODE) {
+    let out = '';
+    for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) out += '[control ' + name + '] cap ' + capFor(CONTROLS[name]) + ' ms\n';
+    // flush before exit: process.exit can drop a pending pipe write
+    await new Promise((resolve) => process.stderr.write(out, resolve));
+    process.exit(0);
+}
+
+function runControl(name, cap, extra = []) {
+    return spawnSync(process.execPath, [...NODE_FLAGS, ...extra, ENTRY], {
+        env: { ...process.env, TORTURE_CONTROL: name, TORTURE_FAST: '1' },
+        encoding: 'utf8',
+        timeout: cap,
+        maxBuffer: 1 << 26
+    });
+}
+
+// The spawn verdict, read before any exit / FAIL / expect check: null = the
+// child ran to its own exit.
+function spawnFailure(res, cap) {
+    if (res.error && res.error.code === 'ETIMEDOUT') return 'timed out after ' + cap + ' ms';
+    if (res.error) return 'spawn error ' + (res.error.code || res.error.message);
+    if (res.signal) return 'killed by signal ' + res.signal;
+    return null;
+}
+
 let T6_SKIP;
 try {
     T6_SKIP = t6Floor(process.versions.v8);
@@ -57,8 +109,16 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
         t6Skipped++;
         continue;
     }
-    const res = runControl(name, control.nodeFlags || []);
+    const cap = capFor(control);
+    const res = runControl(name, cap, control.nodeFlags || []);
     const stderr = res.stderr || '';
+    const spawnBad = spawnFailure(res, cap);
+    if (spawnBad !== null) {
+        bad++;
+        console.error('[control ' + name + '] ' + spawnBad + ' -> BAD');
+        if (stderr) console.error('  stderr tail: ' + stderr.split('\n').slice(-6).join(' | '));
+        continue;
+    }
     const code = res.status;
     const missing = control.tiers.filter((t) => !stderr.includes('FAIL ' + t));
     const expectOk = control.expect === undefined || control.expect.test(stderr);
@@ -73,10 +133,17 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
 
 // unknown control -> exit 2
 {
-    const res = runControl('does-not-exist');
-    const ok = res.status === 2;
-    console.error('[control does-not-exist] exit=' + res.status + ' -> ' + (ok ? 'ok (exit 2)' : 'BAD'));
-    if (!ok) bad++;
+    const cap = CAP_OVERRIDE !== null ? CAP_OVERRIDE : CONTROL_CAP_MS;
+    const res = runControl('does-not-exist', cap);
+    const spawnBad = spawnFailure(res, cap);
+    if (spawnBad !== null) {
+        bad++;
+        console.error('[control does-not-exist] ' + spawnBad + ' -> BAD');
+    } else {
+        const ok = res.status === 2;
+        console.error('[control does-not-exist] exit=' + res.status + ' -> ' + (ok ? 'ok (exit 2)' : 'BAD'));
+        if (!ok) bad++;
+    }
 }
 
 if (bad === 0) {

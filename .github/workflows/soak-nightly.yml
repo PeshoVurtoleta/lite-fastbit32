@@ -29,7 +29,7 @@ on:
         required: false
         default: ''
       soak_cycles:
-        description: 'TORTURE_SOAK_CYCLES for the soak: a multiple of 1024 in [8192, 65536]'
+        description: 'TORTURE_SOAK_CYCLES for the soak: a multiple of 1024 in [8192, 16384]'
         required: false
         default: '16384'
 
@@ -169,6 +169,7 @@ jobs:
           npm run torture:controls 2>&1 | tee "$SOAK_OUT/controls.log"
           node test/nightly/soak-lane.mjs check --controls "$SOAK_OUT/controls.log"
       # S-6: the T7 must-fail controls at the nightly volume (the nightly T7 gate keeps its teeth)
+      # the runner caps each T7 control at max(600 s, segments x 60 s) = 960 s at the 16384 ceiling < this 30-min step
       - name: torture:controls soak-stash soak-retain (nightly volume)
         id: soakcontrols
         if: "!cancelled() && steps.seeds.outcome == 'success' && steps.install.outcome == 'success'"

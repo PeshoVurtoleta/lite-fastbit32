@@ -5,7 +5,7 @@
 //   node test/nightly/soak-lane.mjs seeds  [--out <dir>]
 //       env SEEDS_IN (''= 3 fresh crypto.randomInt seeds, else exactly 3 decimal
 //       uint32, space / comma separated), SOAK_CYCLES_IN (multiple of 1024 in
-//       [8192, 65536]). Refuses a non-empty TORTURE_FAST / TORTURE_CONTROL. The
+//       [8192, 16384]). Refuses a non-empty TORTURE_FAST / TORTURE_CONTROL. The
 //       first 3 stdout lines are the replay commands; then GITHUB_ENV gets
 //       SOAK_SEED_1..3 + NIGHTLY_CYCLES, GITHUB_STEP_SUMMARY the replay lines,
 //       <dir>/seeds.json the record. Exit 1 on any bad value, before any torture.
@@ -51,11 +51,13 @@ export function parseSeeds(s) {
 }
 
 // Nightly volume guard: a harness-valid TORTURE_SOAK_CYCLES that is also in
-// [8192, 65536] (at least 2x the push volume, at most 64 segments per seed).
+// [8192, 16384] (at least 2x the push volume, at most 16 segments per seed; the
+// ceiling keeps the T7 controls' volume-scaled cap (controls.mjs controlCapMs)
+// under the soakcontrols step's 30 min).
 export function parseNightlyCycles(s) {
     if (typeof s !== 'string' || s === '') return null;
     const n = parseSoakCycles(s);
-    if (n === null || !(n >= 8192) || !(n <= 65536)) return null;
+    if (n === null || !(n >= 8192) || !(n <= 16384)) return null;
     return n;
 }
 
@@ -282,7 +284,7 @@ function cmdSeeds(argv) {
     const cyclesIn = env.SOAK_CYCLES_IN;
     const cycles = parseNightlyCycles(cyclesIn === undefined ? '' : cyclesIn);
     if (cycles === null) {
-        console.error('soak-lane seeds: SOAK_CYCLES_IN must be a decimal multiple of 1024 in [8192, 65536] (nightly default ' + NIGHTLY_DEFAULT_CYCLES + '), got ' + JSON.stringify(cyclesIn));
+        console.error('soak-lane seeds: SOAK_CYCLES_IN must be a decimal multiple of 1024 in [8192, 16384] (nightly default ' + NIGHTLY_DEFAULT_CYCLES + '), got ' + JSON.stringify(cyclesIn));
         return 1;
     }
     const seedsIn = env.SEEDS_IN === undefined ? '' : env.SEEDS_IN;

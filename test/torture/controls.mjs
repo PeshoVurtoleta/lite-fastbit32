@@ -5,6 +5,38 @@
 // T9; the rest are exercised as child processes by controls-runner.mjs.
 
 import { FB64_LANE_NAMES } from './fb64-lanes.mjs';
+import { LANE_NAMES, LANE_SIGNED, parseSoakCycles } from './harness.mjs';
+
+// F1 (burst ay G1): the wall cap controls-runner.mjs puts on each torture.mjs
+// control child (FASTBIT_CONTROL_CAP_MS overrides it there). NOMINAL, from
+// max(4 x slowest measured control wall, sum of the T6 grandchild caps + the
+// slowest T6 wall), rounded up to a whole minute:
+//   4 x 44 s (soak-stash)                                   = 176000 ms
+//   FB64 + FB32 noinline children 2 x 180000 (t6-alloc FB64_NOINLINE_TIMEOUT_MS)
+//   + d8Lane 3 x 60000 (fb1024D8Lane once, fb64D8Run twice) = 540000 ms
+//   + 24 s (slowest T6 control wall)                        = 564000 ms
+//   max(176000, 564000) = 564000 -> 600000 ms.
+// Walls: one capture per control, ba479b1, node v26.8.2, Apple M4, load1 2.85,
+// battery (PRELIMINARY host): foreach-closure 24 s, budget-major 23 s, bop-box
+// 24 s, soak-stash 44 s, soak-retain 16 s. Hosted x86 is slower: the override
+// exists for that and for the short-cap proof.
+// R1 / R2 (burst az, maintainer rulings 2026-12-10): a control whose tiers
+// include T7 scales with the soak volume -- controlCapMs() below gives it
+// max(CONTROL_CAP_MS, SOAK_SEGMENTS x SOAK_SEG_BUDGET_MS). NOMINAL, from the
+// hosted soak-stash walls (the only volumes ever run; PRELIMINARY, few runs):
+//   4096 cycles  =  4 segments: 63-74 s
+//   16384 cycles = 16 segments: ubuntu 320 / 339 s, macOS 380 / 386 / 424 s
+// 4x segments -> 5.1-5.7x wall (superlinear), so 65536 could not fit a 30-min
+// step. At 16384: 16 x 60000 = 960000 ms = 2.26x the worst wall (424 s) and
+// < the soak-nightly soakcontrols step's 30 min (1800000 ms). The soak-nightly
+// ceiling 16384 is set by soak-lane.mjs parseNightlyCycles for this reason.
+// FASTBIT_CONTROL_CAP_MS replaces the computed cap for every control (R3).
+export const CONTROL_CAP_MS = 600000;
+export const SOAK_SEG_BUDGET_MS = 60000;
+
+export function controlCapMs(tiers, segments) {
+    return tiers.includes('T7') ? Math.max(CONTROL_CAP_MS, segments * SOAK_SEG_BUDGET_MS) : CONTROL_CAP_MS;
+}
 
 function oldHasAll(FB) {
     // The 1.2.0 (pre-FB-01) body: `(value & mask) === mask` compares a signed
@@ -442,6 +474,98 @@ function highestOld(FB) {
 const FB64_BOXED = '(?:15\\.9\\d\\d|(?:1[6-9]|[2-9]\\d|\\d{3,})\\.\\d{3}) B\\/op, valid=[3-7] \\(expected < 0\\.1, >= 3 valid\\)';
 const FB64_BOP_BOX_EXPECT = new RegExp('^' + FB64_LANE_NAMES.map((n) => '(?=[\\s\\S]*T6 FB64 lane ' + n.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + ' = ' + FB64_BOXED + ')').join(''));
 
+// ---- F1 (burst ay G1): exclusive expects for the five non-cheap controls ----
+// that had none. torture.mjs control mode prints `FAIL <tier>` and then every
+// fail line indented two spaces; MEASURE lines are never indented. Each expect
+// is an exclusive allow-list over the indented lines, cut from captured FAIL
+// blocks: every indented line must be one of the control's own forms, the
+// required forms must all be there, and no indented line may carry a foreign
+// failure token (a grandchild spawn error / cap kill, a throw, a green row).
+// So a control can no longer read ok because a hung or crashed grandchild, a
+// throw, or another lane put a line under `FAIL <tier>` (LEDGER law 3; U1, U2).
+// No `m` flag: the leading `^` stays the start of the WHOLE stderr, so a
+// negative lookahead always scans all of it; a line start is `(?:^|\n)`.
+const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
+const IND = '(?:^|\\n)  ';                     // start of an indented (fail) line
+const EOL = '(?=\\n|$)';
+const FOREIGN = /child spawn error|timed out|ETIMEDOUT|threw|THROW:|child exited|green expected-red/.source;
+const NO_FOREIGN = '(?![\\s\\S]*' + IND + '[^\\n]*(?:' + FOREIGN + '))';
+const failTier = (t) => '(?=[\\s\\S]*(?:^|\\n)FAIL ' + t + EOL + ')';
+const onlyLines = (forms) => '(?![\\s\\S]*' + IND + '(?!(?:' + forms.join('|') + ')' + EOL + '))';
+const needLine = (form) => '(?=[\\s\\S]*' + IND + '(?:' + form + ')' + EOL + ')';
+function exclusiveExpect(tier, required, allowed) {
+    return new RegExp('^' + failTier(tier) + NO_FOREIGN + onlyLines([...required, ...allowed]) + required.map(needLine).join(''));
+}
+
+// foreach-closure: >= 3 scavenges (rejects NaN and the clean <= 2). Captured: 50.
+const FOREACH_CLOSURE_LINE = /T6 scavenge: forEach closure lane churned (?:[3-9]|[1-9]\d+) scavenges over 2e6 ops \(expected <= 2\)/.source;
+// budget-major: verdict `fail`, major >= 4 = all 4 injected gc() calls seen (law 3,
+// counted in events). Captured: major=4 maxMs=1.25.
+const BUDGET_MAJOR_LINE = /T6 budget: checkNoGc fail \(major=(?:[4-9]|[1-9]\d+) maxMs=\d+\.\d{2}\)/.source;
+
+// bop-box: EVERY measureBop lane must read one box per op, exactly these 28 rows
+// (captured ba479b1). The 18 composite / S4 / S5 rows come from harness
+// LANE_NAMES / LANE_SIGNED; BOP_BOX_ROWS holds the 10 FastBit1024 rows. A
+// renamed, missing, duplicated or extra lane, or a row with an optNote suffix
+// (` -- not verified-optimized ...`), turns the control BAD: fail closed.
+export const BOP_BOX_ROWS = Object.freeze([
+    'T6 FB1024: free slot 5 (word 0)',
+    'T6 FB1024: free slot 1000 (word 31)',
+    'T6 FB1024 counts+prev: free slot 5 (word 0)',
+    'T6 FB1024 counts+prev: free slot 1000 (word 31)',
+    'T6 FB1024 range: empty base (addRange then removeRange)',
+    'T6 FB1024 range: full base (removeRange then addRange)',
+    'T6 FB1024 img: lane saveInto',
+    'T6 FB1024 img: lane loadFrom (-1 / bit-30 / bit-31 words)',
+    'T6 FB1024 img: lane copy',
+    'T6 FB1024 img: lane equals'
+]);
+export const BOP_BOX_PREFIXES = Object.freeze([
+    ...LANE_NAMES.map((n, i) => 'T6 B/op: ' + (LANE_SIGNED[i] === 1 ? 'SIGNED' : 'unsigned') + ' lane ' + n),
+    ...LANE_NAMES.map((n) => 'T6 S4: lane ' + n),
+    ...LANE_NAMES.map((n) => 'T6 S5: lane ' + n),
+    ...BOP_BOX_ROWS
+]);
+const BOP_BOXED = /(?:15\.9\d\d|(?:1[6-9]|[2-9]\d|\d{3,})\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid\)/.source;
+const BOP_BOX_FORMS = BOP_BOX_PREFIXES.map((p) => reEsc(p) + ' = ' + BOP_BOXED);
+const BOP_BOX_EXPECT = new RegExp(exclusiveExpect('T6', BOP_BOX_FORMS, []).source +
+    BOP_BOX_PREFIXES.map((p) => '(?![\\s\\S]*' + IND + reEsc(p) + ' = [\\s\\S]*\\n  ' + reEsc(p) + ' = )').join(''));
+
+// soak-stash / soak-retain (T7). SOAK_SEGMENTS is t7-soak.mjs's SEGMENTS: the same
+// parse of the same env var (soakCycles() -> parseSoakCycles(TORTURE_SOAK_CYCLES))
+// over PER_SEG = 1024; TORTURE_FAST does not touch it (captured under
+// TORTURE_FAST=1: segments 0..3 = 4096 / 1024). A bad TORTURE_SOAK_CYCLES makes
+// the child exit 2; here it builds an expect that never matches (fail closed).
+// controls-runner.mjs reads SOAK_SEGMENTS for the T7 caps (controlCapMs).
+const SOAK_CYCLES = parseSoakCycles(process.env.TORTURE_SOAK_CYCLES);
+export const SOAK_SEGMENTS = SOAK_CYCLES === null ? 0 : SOAK_CYCLES / 1024;
+const FIRST_N = /(?:; first \d+: [^\n]*)?/.source;
+const T7_SIZE_LINE = /T7: tracker\.size\(\) = \d+ \(expected 0 after drain\)/.source;
+// t7-soak :336-337: the image and FastBit64 rows read the tracker's ABSOLUTE size,
+// so under soak-stash they report the stashed FastBit32 / FastBit1024 instances.
+const STASH_IMG_LINE = /T7: FastBit1024 image cycle [0-4] did not drain to 0 \(live=\d+; clone \/ deserialize \/ serialize results retained\); survivors: \d+ survivors \(fb32=\d+ fb1024=\d+ img=0 fb64=0 other=0\)/.source + FIRST_N;
+const STASH_FB64_LINE = /T7: FastBit64 retention cycle [0-4] did not drain to 0 \(live=\d+; clone \/ serialize \/ deserialize \/ toArray results retained\); survivors: \d+ survivors \(fb32=\d+ fb1024=\d+ img=0 fb64=0 other=0\)/.source + FIRST_N;
+const STASH_HEAP_LINE = /T7: post-drain heap grew \d+KB across the soak \(expected < 1024KB\)/.source;
+// segment k stashes 1024 cycles x (64 FastBit32 + 1 FastBit1024) more: live = 66560 (k + 1).
+const SOAK_STASH_EXPECT = SOAK_SEGMENTS === 0 ? /(?!)/ : exclusiveExpect('T7',
+    Array.from({ length: SOAK_SEGMENTS }, (_, k) => {
+        const L = 66560 * (k + 1);
+        return 'T7: segment ' + k + ' did not drain to 0 \\(live=' + L + '\\); survivors: ' + L + ' survivors \\(fb32=' + 65536 * (k + 1) + ' fb1024=' + 1024 * (k + 1) + ' img=0 fb64=0 other=0\\)' + FIRST_N;
+    }),
+    [STASH_IMG_LINE, STASH_FB64_LINE, T7_SIZE_LINE, STASH_HEAP_LINE]);
+// soak-retain: the heap gate must fire (>= 1000KB) with no segment drain line, so
+// it is proven to see what size() cannot; t7-soak :311-312 pins 3000 image results
+// per cycle on RETAIN -> image cycle k reads live = 3000 (k + 1); the FastBit64
+// rows then report those image survivors (absolute size, :336-337).
+const RETAIN_FB64_LINE = /T7: FastBit64 retention cycle [0-4] did not drain to 0 \(live=\d+; clone \/ serialize \/ deserialize \/ toArray results retained\); survivors: \d+ survivors \(fb32=0 fb1024=0 img=\d+ fb64=0 other=0\)/.source + FIRST_N;
+const SOAK_RETAIN_EXPECT = exclusiveExpect('T7',
+    [/T7: post-drain heap grew [1-9]\d{3,}KB across the soak \(expected < 1024KB\)/.source,
+        ...Array.from({ length: 5 }, (_, k) => {
+            const L = 3000 * (k + 1);
+            return 'T7: FastBit1024 image cycle ' + k + ' did not drain to 0 \\(live=' + L + '; clone \\/ deserialize \\/ serialize results retained\\); survivors: ' + L + ' survivors \\(fb32=0 fb1024=0 img=' + L + ' fb64=0 other=0\\)' + FIRST_N;
+        })],
+    [RETAIN_FB64_LINE, T7_SIZE_LINE]);
+
 function flipOracle(oracle) {
     // one corrupted function: popcount off by one -> every T5 count check diverges
     return { ...oracle, oCount: (v) => oracle.oCount(v) + 1 };
@@ -492,17 +616,19 @@ export const CONTROLS = {
     // T9's `expect` branch: isfull-unsigned is checked against fb1024-img-notail's
     // expect, so it still fails T3 but for the wrong reason -> T9 must go red.
     't9-expect-swap': { tiers: ['T9'], cheap: false, expect: /T9: control "isfull-unsigned" failed T3 but for another reason: no fail matched \/T3: FB1024 img cap/, apply(ctx) { ctx.control.t9ExpectSwap = ['isfull-unsigned', 'fb1024-img-notail']; } },
-    'foreach-closure': { tiers: ['T6'], cheap: false, apply(ctx) { ctx.control.foreachClosure = true; } },
-    'budget-major': { tiers: ['T6'], cheap: false, apply(ctx) { ctx.control.budgetMajor = true; } },
-    'bop-box': { tiers: ['T6'], cheap: false, apply(ctx) { ctx.control.bopBox = true; } },
+    // F1 (burst ay G1): these three and soak-stash / soak-retain carry exclusive
+    // expects (exclusiveExpect above), cut from captured FAIL blocks.
+    'foreach-closure': { tiers: ['T6'], cheap: false, expect: exclusiveExpect('T6', [FOREACH_CLOSURE_LINE], []), apply(ctx) { ctx.control.foreachClosure = true; } },
+    'budget-major': { tiers: ['T6'], cheap: false, expect: exclusiveExpect('T6', [BUDGET_MAJOR_LINE], []), apply(ctx) { ctx.control.budgetMajor = true; } },
+    'bop-box': { tiers: ['T6'], cheap: false, expect: BOP_BOX_EXPECT, apply(ctx) { ctx.control.bopBox = true; } },
     // T6-FIX: %NeverOptimizeFunction on every measured op. measureBop must refuse
     // the lane ("op not optimized") rather than measure it -- such an op reads
     // 0 B/op here (Sparkplug op, TurboFan callees), so only the check can fail it.
     'bop-unoptimized': { tiers: ['T6'], cheap: false, expect: /T6 B\/op: unsigned lane 0xFFFFFFFF = NaN B\/op, valid=0 \(expected < 0\.1, >= 3 valid\) -- not verified-optimized: op not optimized \(status 0x[0-9a-f]+ (?![^)]*turbofan)/, apply(ctx) { ctx.control.bopUnoptimized = true; } },
     'bop-unoptimized-callee': { tiers: ['T6'], cheap: false, expect: /T6 B\/op: unsigned lane 0xFFFFFFFF = NaN B\/op, valid=0 \(expected < 0\.1, >= 3 valid\) -- not verified-optimized: callee [^(]+ not optimized and not inlined \(status 0x[0-9a-f]+ (?![^)]*turbofan)/, apply(ctx) { ctx.control.bopUnoptimizedCallee = true; } },
     't6-highest-old': { tiers: ['T6'], cheap: false, expect: /^(?=[\s\S]*T6 B\/op: unsigned lane 0xFFFFFFFF = (?:15\.9\d\d|16\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid\)(?! --))(?=[\s\S]*T6 B\/op: unsigned lane 2\*\*31 = (?:15\.9\d\d|16\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid\)(?! --))(?![\s\S]*T6 B\/op: SIGNED lane)/, apply(ctx) { highestOld(ctx.FB); } },
-    'soak-stash': { tiers: ['T7'], cheap: false, apply(ctx) { ctx.control.soakStash = true; } },
-    'soak-retain': { tiers: ['T7'], cheap: false, apply(ctx) { ctx.control.soakRetain = true; } },
+    'soak-stash': { tiers: ['T7'], cheap: false, expect: SOAK_STASH_EXPECT, apply(ctx) { ctx.control.soakStash = true; } },
+    'soak-retain': { tiers: ['T7'], cheap: false, expect: SOAK_RETAIN_EXPECT, apply(ctx) { ctx.control.soakRetain = true; } },
     // B-S7: pins every FastBit64 row result; must fail T7 on THAT row (the soak
     // segments and the FastBit1024 image row stay clean; the final
     // `T7: tracker.size() = 20000` line also fires). live=4000 pins cycle 0 to
@@ -567,6 +693,23 @@ export const CONTROLS = {
 };
 
 export const CONTROL_NAMES = Object.keys(CONTROLS);
+
+// F1 census (burst ay G1). A non-cheap control runs as a torture.mjs child with
+// grandchildren, so it must carry a RegExp expect: nonCheapNoExpect(CONTROLS)
+// must be []. The cheap controls without one are frozen here (in-process, no
+// grandchild; their own group later): the live set may only shrink.
+export const CHEAP_NO_EXPECT = Object.freeze([
+    'lowest-noguard', 'nextset-nowrap', 'fb1024-sparse', 'fb1024-nofull', 'fb1024-clear-low16',
+    'fb1024-acq-highword', 'select-nosentinel', 'select-descent-off', 'nextsubset-nomask',
+    'nextcomb-nosentinel', 'mapper-dedup', 'oracle-flip', 'fb1024-img-nofull', 'fb1024-deser-nocap',
+    'fb1024-prev-strict', 'fb1024-inter-other-only', 'fb1024-range-inclusive', 'fb1024-remove-keeps-active'
+]);
+export function nonCheapNoExpect(table) {
+    return Object.keys(table).filter((n) => table[n].cheap !== true && !(table[n].expect instanceof RegExp));
+}
+export function cheapNoExpect(table) {
+    return Object.keys(table).filter((n) => table[n].cheap === true && !(table[n].expect instanceof RegExp));
+}
 
 // did-you-mean for an unknown control name (Levenshtein, cold path).
 export function suggest(name) {
