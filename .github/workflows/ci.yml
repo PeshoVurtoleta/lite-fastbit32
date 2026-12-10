@@ -10,10 +10,13 @@
 # Node 20+ because the devDependency @zakkster/lite-leak declares engines.node >=20 (CHANGELOG [1.2.1]
 # "Node floor"); test:perf runs on the same legs as torture (maintainer ruling Q-U9). The skip is a named
 # step that prints the reason.
-# fetch-depth 0: S3Parity (27291e4), S5QA (fb3b803), FastBit1024Parity160 (cd49e4d) and WitnessStabilityQA
-# (efbb377) read `git show <commit>:<file>`. The parity rows FAIL (throw / assert) when the commit is missing,
-# on any host; WitnessStabilityQA's frozen driver comes from .handoff/ (gitignored) or else git history, and
-# under CI=true (GitHub sets it) a missing driver FAILS. The history step below refuses a shallow clone up front.
+# fetch-depth 0: 10 history pins, each read as `git show <commit>:<file>`: AF1Parity, AF1QA and AF1Receiver
+# (de9a5d9), S3Parity (27291e4), S5QA (fb3b803), FastBit1024Parity160 (cd49e4d), FastBit64QA (0fd010ff),
+# FastBit64Parity161 (fddf34e), HighestParity161 (9f57c7c), WordOps18 (bdb8562), SoakLane (e8b4b8e,
+# nightly.yml) and WitnessStabilityQA (efbb377). The parity rows FAIL (throw / assert) when the commit is
+# missing, on any host; WitnessStabilityQA's frozen driver comes from .handoff/ (gitignored) or else git
+# history, and under CI=true (GitHub sets it) a missing driver FAILS. The history step below refuses a
+# shallow clone up front.
 # Known explicit SKIP: the T6 FastBit1024 d8 pointer-compressed lane needs a jsvu d8 (FASTBIT_D8); runners have
 # none, so torture prints "MEASURE FastBit1024 d8 ... lane SKIP: <reason>" on stderr.
 # Known named SKIP (CI-5, maintainer ruling 2026-11-05 "T6 needs V8 >= 14; named SKIP"): on node 20 / 22 / 24

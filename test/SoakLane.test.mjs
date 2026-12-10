@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { readFileSync, existsSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -68,9 +68,19 @@ function cleanEnv(extra) {
     for (const k of ['TORTURE_FAST', 'TORTURE_CONTROL', 'TORTURE_SEED', 'TORTURE_SOAK_CYCLES', 'SEEDS_IN', 'SOAK_CYCLES_IN', 'GITHUB_ENV', 'GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT']) delete env[k];
     return { ...env, ...extra };
 }
+const CAP_MS = 20000;
 function seedsCli(extra) {
-    return spawnSync(process.execPath, [LANE, 'seeds'], { env: cleanEnv(extra), encoding: 'utf8', timeout: 20000 });
+    return spawnSync(process.execPath, [LANE, 'seeds'], { env: cleanEnv(extra), encoding: 'utf8', timeout: CAP_MS });
 }
+// G3 F8 (U1 / U2): a capped child that was killed fails by name FIRST; then no spawn error and no signal, so an
+// exit-code row can never pass on a hung, killed or unspawned child.
+function ran(r, cap) {
+    if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after ' + cap + ' ms');
+    assert.equal(r.error, undefined, 'spawn error: ' + String(r.error));
+    assert.equal(r.signal, null, 'child killed by signal ' + r.signal);
+    return r;
+}
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 test('A3 CLI seeds: pinned seeds -> exactly the 3 replay lines first, in order', () => {
     const r = seedsCli({ SEEDS_IN: '5 6 7', SOAK_CYCLES_IN: '16384' });
@@ -111,45 +121,75 @@ test('A3 CLI seeds: no pin -> 3 fresh uint32 seeds, differing between invocation
 
 test('A3 / S-4 CLI seeds: bad SEEDS_IN or SOAK_CYCLES_IN exits 1', () => {
     for (const s of ['1 2', '1 2 3 4', '4294967296', '-1', '1 2 $(id)']) {
-        assert.equal(seedsCli({ SEEDS_IN: s, SOAK_CYCLES_IN: '16384' }).status, 1, 'SEEDS_IN=' + s); // mutant: CLI ignores parseSeeds null
+        const r = ran(seedsCli({ SEEDS_IN: s, SOAK_CYCLES_IN: '16384' }), CAP_MS);
+        assert.equal(r.status, 1, 'SEEDS_IN=' + s); // mutant: CLI ignores parseSeeds null
+        assert.match(r.stderr, new RegExp('^soak-lane seeds: SEEDS_IN must be exactly 3 decimal uint32 \\(space or comma separated\\), got ' + esc(JSON.stringify(s)) + '$', 'm'), 'SEEDS_IN=' + s); // mutant: exits 1 for another reason (crash)
     }
     for (const c of ['4096', '16000', '66560', '1e4']) {
-        assert.equal(seedsCli({ SEEDS_IN: '1 2 3', SOAK_CYCLES_IN: c }).status, 1, 'SOAK_CYCLES_IN=' + c); // mutant: wrong range in the CLI
+        const r = ran(seedsCli({ SEEDS_IN: '1 2 3', SOAK_CYCLES_IN: c }), CAP_MS);
+        assert.equal(r.status, 1, 'SOAK_CYCLES_IN=' + c); // mutant: wrong range in the CLI
+        assert.match(r.stderr, new RegExp('^soak-lane seeds: SOAK_CYCLES_IN must be a decimal multiple of 1024 in \\[8192, 65536\\] \\(nightly default \\d+\\), got ' + esc(JSON.stringify(c)) + '$', 'm'), 'SOAK_CYCLES_IN=' + c);
     }
 });
 
 test('S-4 CLI seeds: a non-empty TORTURE_FAST / TORTURE_CONTROL exits 1; empty is fine', () => {
     const ok = { SEEDS_IN: '1 2 3', SOAK_CYCLES_IN: '16384' };
-    assert.equal(seedsCli(ok).status, 0); // positive control
-    assert.equal(seedsCli({ ...ok, TORTURE_FAST: '1' }).status, 1);        // mutant: guard missing
-    assert.equal(seedsCli({ ...ok, TORTURE_CONTROL: 'soak-stash' }).status, 1);
-    assert.equal(seedsCli({ ...ok, TORTURE_FAST: '' }).status, 0);         // mutant: "is set" instead of "is non-empty"
-    assert.equal(seedsCli({ ...ok, TORTURE_CONTROL: '' }).status, 0);
+    const REPLAY1 = /^replay: TORTURE_SEED=1 TORTURE_SOAK_CYCLES=16384 npm run torture\n/;
+    const pass = (env) => {
+        const r = ran(seedsCli(env), CAP_MS);
+        assert.equal(r.status, 0, r.stderr);
+        assert.match(r.stdout, REPLAY1); // mutant: exits 0 without printing the replay line
+        assert.equal(r.stderr, '');
+    };
+    const refuse = (env, re) => {
+        const r = ran(seedsCli(env), CAP_MS);
+        assert.equal(r.status, 1);
+        assert.match(r.stderr, re); // mutant: exits 1 for another reason (crash)
+    };
+    pass(ok); // positive control
+    refuse({ ...ok, TORTURE_FAST: '1' }, /^soak-lane seeds: TORTURE_FAST must be unset for the soak lane, got "1"$/m); // mutant: guard missing
+    refuse({ ...ok, TORTURE_CONTROL: 'soak-stash' }, /^soak-lane seeds: TORTURE_CONTROL must be unset for the soak lane, got "soak-stash"$/m);
+    pass({ ...ok, TORTURE_FAST: '' });    // mutant: "is set" instead of "is non-empty"
+    pass({ ...ok, TORTURE_CONTROL: '' });
 });
 
 test('B2 CLI seeds: never writes the parent GITHUB_ENV / GITHUB_STEP_SUMMARY / GITHUB_OUTPUT', () => {
     const dir = mkdtempSync(join(tmpdir(), 'soak-test-'));
-    const files = { GITHUB_ENV: join(dir, 'env'), GITHUB_STEP_SUMMARY: join(dir, 'sum'), GITHUB_OUTPUT: join(dir, 'out') };
-    for (const f of Object.values(files)) writeFileSync(f, '');
-    // the parent env carries the CI files; cleanEnv must strip them (mutant: they leak into the child)
-    const saved = {};
-    for (const k of Object.keys(files)) { saved[k] = process.env[k]; process.env[k] = files[k]; }
     try {
-        const r = seedsCli({ SEEDS_IN: '1 2 3', SOAK_CYCLES_IN: '16384' });
-        assert.equal(r.status, 0, r.stderr);
+        const files = { GITHUB_ENV: join(dir, 'env'), GITHUB_STEP_SUMMARY: join(dir, 'sum'), GITHUB_OUTPUT: join(dir, 'out') };
+        for (const f of Object.values(files)) writeFileSync(f, '');
+        // the parent env carries the CI files; cleanEnv must strip them (mutant: they leak into the child)
+        const saved = {};
+        for (const k of Object.keys(files)) { saved[k] = process.env[k]; process.env[k] = files[k]; }
+        try {
+            const r = ran(seedsCli({ SEEDS_IN: '1 2 3', SOAK_CYCLES_IN: '16384' }), CAP_MS);
+            assert.equal(r.status, 0, r.stderr);
+            assert.match(r.stdout, /^replay: TORTURE_SEED=1 TORTURE_SOAK_CYCLES=16384 npm run torture\n/);
+        } finally {
+            for (const k of Object.keys(files)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+        }
+        for (const f of Object.values(files)) assert.equal(readFileSync(f, 'utf8'), '', f);
     } finally {
-        for (const k of Object.keys(files)) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+        rmSync(dir, { recursive: true, force: true }); // G3 F6: a per-run scratch dir never outlives its row
     }
-    for (const f of Object.values(files)) assert.equal(readFileSync(f, 'utf8'), '', f);
 });
 
 test('B1 CLI check: --cycles "" exits 1 (empty is never push volume)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'soak-test-'));
-    const f = join(dir, 't.log');
-    writeFileSync(f, tortureLog({ d8: 'ran', entries: 4 })); // clean for 4096 cycles, so only the empty --cycles can fail it
-    const run = (cyc) => spawnSync(process.execPath, [LANE, 'check', '--d8', 'ran', '--cycles', cyc, '--torture', f], { env: cleanEnv({}), encoding: 'utf8', timeout: 20000 });
-    assert.equal(run('4096').status, 0, 'positive control'); // mutant: check broken for every input
-    assert.equal(run('').status, 1);                          // mutant: '' -> 4096 via parseSoakCycles
+    try {
+        const f = join(dir, 't.log');
+        writeFileSync(f, tortureLog({ d8: 'ran', entries: 4 })); // clean for 4096 cycles, so only the empty --cycles can fail it
+        const run = (cyc) => ran(spawnSync(process.execPath, [LANE, 'check', '--d8', 'ran', '--cycles', cyc, '--torture', f], { env: cleanEnv({}), encoding: 'utf8', timeout: CAP_MS }), CAP_MS);
+        const good = run('4096');
+        assert.equal(good.status, 0, 'positive control'); // mutant: check broken for every input
+        assert.match(good.stdout, /^check ok \(1 log\(s\)\)$/m);
+        assert.equal(good.stderr, '');
+        const bad = run('');
+        assert.equal(bad.status, 1);                       // mutant: '' -> 4096 via parseSoakCycles
+        assert.match(bad.stderr, new RegExp('^soak-lane check: ' + esc(f) + ': --cycles missing or invalid \\(""\\)$', 'm')); // mutant: exits 1 for another reason (crash)
+    } finally {
+        rmSync(dir, { recursive: true, force: true }); // G3 F6
+    }
 });
 
 // ---- A4 checker teeth -------------------------------------------------------
@@ -530,7 +570,7 @@ for (const f of ['nightly.yml']) {
 
 // ---- ci.yml pinned by sha256 (AF-3 moved the pin, ruling Q-U9: test:perf step added) -------------
 // Re-pin ONLY with a reviewed ci.yml change.
-const CI_SHA256 = '0ddbf713353001e83a62bd5001ffe0d1dd4b958437c75cfd5a3ebe8b7bdd914a';
+const CI_SHA256 = '5927cf5d7ac2968eb09f3e98b383e9ff6dfa1a32b69a5b559cf01f2955e65313'; // G3 F9: 10-pin fetch-depth comment
 function checkCiPin(path, want) {
     let b;
     try { b = readFileSync(path); } catch (e) { throw new Error('ci.yml unreadable (fail closed): ' + path); }
