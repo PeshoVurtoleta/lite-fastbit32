@@ -1,5 +1,5 @@
 // QA (witness PRESSURE density subset, 2026-10-11): written from the spec
-// (CHANGELOG [Unreleased], METHODOLOGY "PRESSURE density d0/d32"), independent
+// (CHANGELOG [1.6.0], METHODOLOGY "PRESSURE density d0/d32"), independent
 // of the coder's Witness.test.mjs.
 //
 // 1. run() WIRING: the unit tests drive gateSubset / laneNoise directly; nothing

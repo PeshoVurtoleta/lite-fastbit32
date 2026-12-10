@@ -28,7 +28,7 @@
  * (FB-12, S7).
  */
 
-export const VERSION = '1.7.0';
+export const VERSION = '1.8.0';
 
 export class FastBit32 {
     constructor(initial = 0) {

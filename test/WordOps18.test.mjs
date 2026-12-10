@@ -557,8 +557,16 @@ const WANT7 = ['FastBit1024.symmetricDifferenceSize', 'FastBit32.invert', 'FastB
 
 // Align the head lines against the base lines: head = base + inserted runs. Returns { ok, runs: [{cls, text}] }.
 // A run is the head lines between two aligned stretches (a 6-line lookahead pins each re-sync).
+// The VERSION stamp is the one line a /release changes (Hygiene pins it to package.json): both sides normalize it,
+// and each side must hold exactly one, else the cut fails closed.
+const VLINE = /^export const VERSION = '[^']*';$/gm;
 function cutBlocks(head, base) {
-    const H = head.split('\n'), B = base.split('\n'), LOOK = 6;
+    const hv = head.match(VLINE), bv = base.match(VLINE);
+    if (!hv || hv.length !== 1 || !bv || bv.length !== 1) {
+        return { ok: false, runs: [], why: 'VERSION lines: head ' + (hv ? hv.length : 0) + ', base ' + (bv ? bv.length : 0) };
+    }
+    const VX = 'export const VERSION = X;';
+    const H = head.replace(VLINE, VX).split('\n'), B = base.replace(VLINE, VX).split('\n'), LOOK = 6;
     const runs = [];
     let i = 0, j = 0;
     while (i < B.length) {
@@ -652,5 +660,11 @@ describe('A6 parity vs bdb8562 (git show, sha256/8 3bbc2dd4; fails closed)', () 
         const bytes2 = headSrc.slice(0, at2) + '    xoR(' + headSrc.slice(at2 + '    xor('.length);
         const r2 = cutBlocks(bytes2, baseSrc);
         assert.notDeepStrictEqual(declared(r2.runs), WANT7);
+        // (3) the VERSION normalization covers exactly the one stamp line: a head with that line dropped fails the cut
+        const r3 = cutBlocks(headSrc.replace(/^export const VERSION = '[^']*';\n/m, ''), baseSrc);
+        assert.ok(!r3.ok, 'a head without its VERSION line must fail the cut');
+        // (4) the exactly-one check has its own teeth: a head with the VERSION line doubled fails on that check
+        const r4 = cutBlocks(headSrc.replace(VLINE, '$&\n$&'), baseSrc);
+        assert.ok(!r4.ok && /VERSION lines/.test(r4.why), 'a head with two VERSION lines must fail the cut');
     });
 });

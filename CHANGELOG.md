@@ -3,10 +3,11 @@
 All notable changes to `@zakkster/lite-fastbit32` are documented here. The
 format follows Keep a Changelog; this project adheres to Semantic Versioning.
 
-## [Unreleased]
+## [1.8.0] - 2026-12-10
 
-Program WO (word ops), ruled 2026-11-22 (PROPOSAL section 7, `.handoff/SPEC-word-ops-1.8.md`); targets 1.8.0.
-Additive; the version stamps are unchanged until /release.
+Program WO (word ops), ruled 2026-11-22 (PROPOSAL section 7, `.handoff/SPEC-word-ops-1.8.md`). Additive minor
+release: three new member names (seven methods across FastBit32, FastBit64 and FastBit1024), no existing member
+changed.
 
 ### Added
 
@@ -22,7 +23,10 @@ Additive; the version stamps are unchanged until /release.
   `equals`, not `.value ===` (a value built from a uint32 comes back as its int32 form after `invert()` /
   `xor`). `symmetricDifferenceSize` is the name ruled Q-XSZ for lite-loglogn RoaringSet R2 and lite-o1 BitSet too.
 - Docs: README (FastBit32 API rows, FastBit1024 section, caveats), llms.txt and the ROADMAP record carry the three
-  members; the bundle sizes stay labelled 1.7.0 until /release re-measures them.
+  members. Bundle sizes re-measured on the release tree (REPORTED, one run, esbuild 0.28.2 --bundle --format=esm
+  --minify | gzip -9, 2026-12-09 UTC): whole module 4872 B (1.7.0: 4794 B), FastBit32 alone 1097 B (1061 B),
+  FastBit1024 alone 2377 B (2360 B), FastBit64 alone 2152 B (2103 B), every export except FastBit1024 and FastBit64
+  1522 B (1488 B); the same run reproduces the 1.7.0 figures from the v1.7.0 source (bdb8562).
 
 ### Testing
 
@@ -46,9 +50,10 @@ Additive; the version stamps are unchanged until /release.
 - Torture controls: 55 -> 57 `torture:controls` lines (54 -> 56 named controls plus the unknown-name probe). The
   control `t7-frame-pin` expect gains a `row threw` guard (strictly stricter: the old expect passed a line with
   "row threw"). T7 live count 0 in every segment (DETERMINISTIC).
-- Totals: `npm test` at tree 6de1e7e (G1 + G2): 1298 tests, 1296 pass, 0 fail, 2 skip (gate run 2026-12-09, node
-  v26.8.2). The docs unit adds `test/WordOpsDocs.test.mjs` (18 tests, run 2026-12-10). DETERMINISTIC; the release
-  re-measures the total.
+- `test/WordOpsDocs.test.mjs`: pins the README and llms.txt rows for the three members and the names that must not
+  appear (18 tests). DETERMINISTIC.
+- Totals: `npm test` on the release tree: 1316 tests, 186 suites, 1314 pass, 0 fail, 2 skip (release verify
+  2026-12-09 UTC, node v26.8.2). DETERMINISTIC.
 
 ## [1.7.0] - 2026-11-23
 
