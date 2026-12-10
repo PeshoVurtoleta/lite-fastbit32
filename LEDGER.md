@@ -48,11 +48,11 @@ them; a number with no date / host / run count there carries none here either, a
    place. No bare numeric field declarations; a source pin enforces it. *(B10, C7)*
 3. **A gate that cannot fail is not a gate.** Every gate needs a must-fail control that
    fails for its own reason (an `expect` pattern), and a coverage floor counted in events, not
-   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, C7, C9)*
+   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
    layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9)*
-5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19)*
+5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, C13)*
 6. **Read shared memory once into a local and validate the local.** A restore that validates
    one read and stores another fails open under a concurrent writer. *(B11, B16)*
 7. **Public fields cannot be a brand; a `#private` field is.** The public-field shape answers
@@ -602,6 +602,56 @@ cross-platform half.
   `npm test`). Process: a reviewer mutant pass on every change to the tool. Known gap (NEXT.md
   FILLERS): an "S drops the arm-A filter" mutant still survives.
 
+### B22. Five non-cheap must-fail controls had no `expect`: a hung or crashed grandchild read `-> ok` (finding F1, burst ay)
+
+- **What happened.** foreach-closure, budget-major, bop-box, soak-stash and soak-retain had no `expect`
+  pattern, so each passed on ANY tier failure, including a hung or crashed grandchild or a throw. Reviewer CLI
+  proof in burst ay: HEAD's controls with a crashed FB64 noinline grandchild -> `-> ok`; the new controls -> `-> BAD`.
+  The G1 fix gives each control an exclusive `expect` cut from its captured FAIL block, and the runner a NAMED
+  timeout per control child. The trap (ay review r1): the first fix's flat 600 s cap missed the nightly
+  soak-controls step. Hosted soak-stash walls (soak-nightly runs 44299365353 2026-11-18, 44731619498 2026-11-20, 44899178653 2026-11-21; one capture per
+  leg, 7 legs; node 26.8.2 and 27.0.0-alpha.0.1.1; load not stated): at 16384 cycles (16 segments) ubuntu 320 / 338
+  / 340 / 345 s, macOS 380 / 386 / 423 s; at 4096 (4 segments) 60-74 s. The growth is superlinear (4x segments ->
+  5.1-5.8x wall per leg), so a flat 600 s cap would false-fail a healthy dispatch run from ~24576 cycles (review r1
+  estimate, nominal) and 65536 could not fit a 30-min step. Ay review r1 ruled DESIGN REJECT;
+  the unit was parked (C10) and not patched forward. Maintainer rulings 2026-12-10: "Scale with soak volume" (a
+  control whose tiers include T7 gets cap = max(600 s, segments x 60 s)) and "Narrow input to 16384" (the
+  soak-nightly volume is [8192, 16384], was [8192, 65536]). At the ceiling the cap is 16 x 60 s = 960 s, below the
+  30-min step (nominal; the walls are hosted run logs, few runs, PRELIMINARY).
+- **Root cause.** A must-fail control with no `expect` cannot tell its own failure from any other red tier; the
+  runner also had no named cap on its child, so a hang had no reason of its own.
+- **Evidence.** Code unit G1 APPROVED (review r1, burst az), uncommitted on HEAD 96c8b23: approved snapshot
+  `.handoff/approved/az-g1/` (FILES.txt / SHAS.txt: controls.mjs 6df7967c, controls-runner.mjs 875d05e7,
+  soak-lane.mjs d3d5989e, soak-nightly.yml 3d49e259, ControlsExpect.test.mjs f517b268). `.handoff/HISTORY.md` burst
+  ay G1 line (the reviewer's CLI ok -> BAD proof; no log kept); `.handoff/evidence/ay/g1b2/run-new.txt` (A3 -> BAD,
+  green) and `run-revert-b.txt` (the new rows red on HEAD's controls.mjs); walls
+  `.handoff/evidence/burst-ao/soak-44899178653-*.log`, `.handoff/evidence/burst-am/soak-44731619498-*.log`,
+  `.handoff/evidence/t7-alpha/ci-44299365353-macos-alpha.log`; `.handoff/az/SPEC-az.md` (R1-R3, K1-K4);
+  `.handoff/ay/PLAN-G1.md` (F1 design, ADDENDUM A1).
+- **Law.** 3 (the control needs its own `expect`), 5
+  (a hung or crashed grandchild read ok: the harness failed open); lite-utils LEDGER laws 1 (a timeout is a named failure first),
+  2 (a matcher must reject every failure form) and 6 (every new gate must fail on the old code); lite-utils #198
+  (anchor the expected text to its phase) and #181 (a kill token must not come from a broken run).
+- **Gate.** `test/ControlsExpect.test.mjs` (A1 / A4 expect
+  and census rows, A2 named cap, A3 crashed grandchild, az C1-C6 cap / ceiling / `--caps` / NIT rows);
+  `test/SoakLane.test.mjs` az C7 ([8192, 16384]); `test/torture/controls-runner.mjs` named cap (`[control <name>] timed out after <cap> ms -> BAD`).
+
+### B23. A cap kill of witness.mjs orphaned run-one.mjs (finding F5, burst ay)
+
+- **What happened.** A cap kill of `witness.mjs` left its `run-one.mjs` child running: `spawnSync` SIGTERMs one
+  pid, and `witness.mjs` cannot forward a signal while its own `execFileSync` blocks. Fixed in 96c8b23: a new
+  `test/witness/child-cap.mjs` runs each round in its own process group and, at the cap, kills the whole group
+  (SIGTERM, then SIGKILL after a grace).
+- **Root cause.** One-pid kill of a tree whose middle process is blocked and cannot forward (lite-utils #120 (c):
+  a detached child, a group signal, SIGKILL after a grace).
+- **Evidence.** 96c8b23 (commit message: revert checks on a private copy of ba479b1, HEAD's spawnSync options leave
+  the leaf alive 3 / 3); `.handoff/ay/FACTS.md`; `.handoff/HISTORY.md` burst
+  ay G2-B1; `.handoff/evidence/ay/g2b1/revert.out`.
+- **Law.** lite-utils LEDGER law 8 (a sync spawn blocks the event loop, so the blocked witness.mjs cannot forward
+  the signal; #120 is in its list) and #120 (c); law 10 in part (the supervisor kills only its own round's group,
+  never by pattern).
+- **Gate.** `test/ChildCap.test.mjs` (23 rows) with the hang.cjs / hang-tree.mjs fixtures.
+
 ---
 
 ## C. Gate evolution
@@ -742,6 +792,46 @@ cross-platform half.
 - **Unchanged.** The soak-nightly node matrix is unchanged: the `latest` legs stay.
 - **Law.** 5, 9. Q-N5 still holds for the pinned legs.
 - **Gate.** Process (policy); no code gate.
+
+### C13. A named timeout before any other check (burst ay)
+
+- **What happened.** Rows and runners that judged an exit code first read a cap kill as an ordinary failure.
+  The cap-kill reason now comes first in `childReason` (`test/witness/child-cap.mjs`), in the SoakLane `ran()`
+  helper (9774b7d: "timed out after 20000 ms", then no spawn error, then no signal) and in the controls-runner
+  spawn failure line (G1, approved/az-g1).
+- **Evidence.** 96c8b23, 9774b7d; lite-utils LEDGER law 1 and #46 (`capSync` / `armCap` / `noTimeout`,
+  "timed out after <cap> ms").
+- **Law.** lite-utils law 1; this ledger's 5.
+- **Gate.** `test/ChildCap.test.mjs`, `test/SoakLane.test.mjs`, `test/ControlsExpect.test.mjs`.
+
+### C14. Exit-code-only matchers, and the anchored regex (burst ay)
+
+- **What happened.** SoakLane exit-1 rows passed on any crash that exited 1. 9774b7d made every exit-1 row match
+  its own `soak-lane.mjs` reason line, anchored at the line start, and every exit-0 row match its stdout with an
+  empty stderr. The F1 `expect` patterns (B22) follow the same rule: exclusive, cut from captured FAIL blocks.
+- **Evidence.** 9774b7d (commit message: mutants M-S1, M-S2, M-S2b pass HEAD's rows and fail the new ones);
+  lite-utils #181 (a kill token must not come from a broken run), #198 (a substring check accepted another failing
+  phase: anchor to the phase) and #199 (observe the real effect, not only status and timing).
+- **Law.** 3; lite-utils laws 2 and 6.
+- **Gate.** `test/SoakLane.test.mjs` reason rows; `test/ControlsExpect.test.mjs` A1, A3, A4, C4-C6.
+
+### C15. Private scratch dirs (burst ay)
+
+- **What happened.** The two SoakLane `mkdtemp` scratch dirs were never removed (2 `soak-test-*` dirs left per run).
+  9774b7d removes them in `finally` (2 -> 0). The af2 mutant runners still have this class of work pending
+  (G3-B2); not done here.
+- **Evidence.** 9774b7d; lite-utils LEDGER law 10 and #60 (a private `mktemp -d` per lane).
+- **Law.** lite-utils law 10.
+- **Gate.** `test/SoakLane.test.mjs` (finally rmSync). Process for the af2 runners until G3-B2 lands.
+
+### C16. A doc names only gates that exist (burst ay, G3 review r1)
+
+- **What happened.** The reviewer found a forward claim in a ci.yml comment sentence that named HarnessHygiene R3,
+  a gate not yet written. The sentence was removed; the comment keeps only the 10-pin list (9774b7d).
+- **Evidence.** `.handoff/ay/PLAN-G3.md` :27 (the sentence) and ADDENDUM A1 (dropped after G3-B1 review r1); it
+  never landed: 9774b7d's ci.yml comment carries only the 10-pin list.
+- **Law.** No section-0 law states it yet (13 covers measured numbers only): a doc names only gates that exist.
+- **Gate.** Process (reviewer doc-truth pass).
 
 ---
 

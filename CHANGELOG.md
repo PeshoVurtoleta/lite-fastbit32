@@ -3,6 +3,19 @@
 All notable changes to `@zakkster/lite-fastbit32` are documented here. The
 format follows Keep a Changelog; this project adheres to Semantic Versioning.
 
+## [Unreleased]
+
+### Changed (test infrastructure; no library change)
+
+FastBit32.js is unchanged.
+
+- The five non-cheap must-fail controls (foreach-closure, budget-major, bop-box, soak-stash, soak-retain) now carry exclusive `expect` patterns cut from captured FAIL blocks, so a hung / crashed grandchild or a throw no longer reads ok.
+- controls-runner caps each control child with a NAMED timeout (600 s; a T7 control gets max(600 s, segments x 60 s); `FASTBIT_CONTROL_CAP_MS` overrides; `--caps` prints the caps).
+- soak-nightly's dispatch volume is now [8192, 16384] (was [8192, 65536]).
+- New `test/ControlsExpect.test.mjs`.
+- 96c8b23: the witness child-cap supervisor kills the whole process group of a round, not one pid.
+- 9774b7d: SoakLane rows now match their own reason line, and its scratch dirs are removed.
+
 ## [1.8.0] - 2026-12-10
 
 Program WO (word ops), ruled 2026-11-22 (PROPOSAL section 7, `.handoff/SPEC-word-ops-1.8.md`). Additive minor
