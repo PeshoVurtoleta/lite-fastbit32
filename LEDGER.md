@@ -48,11 +48,11 @@ them; a number with no date / host / run count there carries none here either, a
    place. No bare numeric field declarations; a source pin enforces it. *(B10, C7)*
 3. **A gate that cannot fail is not a gate.** Every gate needs a must-fail control that
    fails for its own reason (an `expect` pattern), and a coverage floor counted in events, not
-   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, C7, C9, C14)*
+   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, B24, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
-   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9)*
-5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, C13)*
+   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24)*
+5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, C13)*
 6. **Read shared memory once into a local and validate the local.** A restore that validates
    one read and stores another fails open under a concurrent writer. *(B11, B16)*
 7. **Public fields cannot be a brand; a `#private` field is.** The public-field shape answers
@@ -651,6 +651,41 @@ cross-platform half.
   the signal; #120 is in its list) and #120 (c); law 10 in part (the supervisor kills only its own round's group,
   never by pattern).
 - **Gate.** `test/ChildCap.test.mjs` (23 rows) with the hang.cjs / hang-tree.mjs fixtures.
+
+### B24. The T6 FastBit64 d8 lane measured unverified code under load (burst az, unit az-d8)
+
+- **What happened.** `npm test` went red on `test/T6Floor.test.mjs` (the `controls-runner bop-box on this V8` row) on
+  HEAD b5526ac, 2026-12-10: 1394 tests, 1391 pass, 1 fail, 2 skipped; torture rc 0, controls rc 0 (one run, quiet-lock
+  QUIET load1 1.48, node v26.8.2 / V8 14.6.202.34-node.28; `.handoff/evidence/az/gate/gate-20261210T202851Z.log`). Run
+  8-way, the bop-box control was BAD 7 / 16 (2 rounds; PRELIMINARY load1 7.69 then 5.95, node v26.8.2, 22:40 local, the
+  log states no date); alone 0 / 2; every BAD was one foreign line `T6 FB64 d8: inlined lane read scavenges=...` (read
+  or store 3..10) (`.handoff/evidence/az/bopdiag/probe1-summary.txt`). The d8 twin of B2.
+- **Root cause.** The d8 lane warmed with a fixed op count and never forced or verified TurboFan, so under host load a
+  window could measure pre-TurboFan code. B22's exclusive bop-box `expect` is what exposed it in `npm test` (test files
+  run in parallel, so the control child shares the host with other node processes). Diagnosis: an original-shape lane
+  failed 22 / 32 at 16-way (4 rounds) and 0 / 4 alone (PRELIMINARY load1 2.34 then 16.81, 00:15 local; the log states no
+  date, Node or d8 version; `bopdiag/probe2.log` read 18 / 24 and 0 / 4 the same way at load1 3.53-9.18); a forced and
+  verified variant had read / store / mutator counts 0 and status 41 (0x29) before and after each window (its own FAIL
+  flag there is result=false, not a count) (`bopdiag/probe3b.log`). d8 aborts with a FATAL without
+  `%PrepareFunctionForOptimization` before `%OptimizeFunctionOnNextCall` (`bopdiag/crash.out`).
+- **Evidence.** Code unit az-d8 APPROVED (review r1: `.handoff/az/REVIEW-d8-A-r1.md`, `REVIEW-d8-B-r1.md`; its NIT-fix
+  diff was REJECTED in r2 with 2 LITERAL, `.handoff/az/REVIEW-d8-r2.md`, and APPROVED in r3, verdict in
+  `.handoff/NEXT.md`), uncommitted on HEAD b5526ac: `.handoff/approved/az-d8/` (8 files), `.handoff/az/PLAN-d8.md`. Fix
+  runs, all PRELIMINARY (shared Apple-silicon Mac, 2026-12-11 01:02-01:06 EET, Node v26.8.2, d8 15.7.37): 16-way, K=16 x
+  2 rounds, load1 2.76, 0 / 32 failures (`.handoff/evidence/az/d8fix/load.log`); concurrent A/B (two K=8 drivers, new
+  and frozen, started together), 4 rounds, load1 2.19 with busy node / d8 >= 10% listed before some rounds, new lane 0 /
+  32 failures and 0 / 16 inlined runs with a window over a count of 2 (0 / 48 windows), frozen lane 8 / 16 inlined runs
+  with a window over a count of 2 (10 / 48 windows), counted from the per-run scavenge counts on its `arm=inlined` lines
+  (its printed FAIL is the new verdict finding no STATUS lines) (`d8fix/load-ab-new.log`, `d8fix/load-ab-frozen.log`);
+  alone (load1 2.91), 4 runs per arm, status 0x29 before and after every window; never-mode wall 288 and 320 ms with
+  status 0x1 / 0x4001 and the three window lines named (`d8fix/probes.log`).
+- **Law.** 3 (the lane needs a coverage floor in verified windows, not time), 4 (status bits prove the thing was
+  measured), 5 (an unverified window, an unknown status layout or missing STATUS lines fail closed with a named
+  line and no count verdict).
+- **Gate.** `test/torture/fb64-d8-verdict.mjs` (the verdict) and `test/torture/t6-alloc.mjs` `fb64D8Lane`;
+  `test/Fb64D8Verdict.test.mjs` (27 tests, including the M3b source-count row: `fb64D8Lane` hands both runs to the
+  verdict). The registry control `fb64-d8-unoptimized` is NOT yet registered (group B); until then the source count
+  stands in as the must-fail proof for a dropped verdict call in either run.
 
 ---
 

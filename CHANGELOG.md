@@ -15,6 +15,9 @@ FastBit32.js is unchanged.
 - New `test/ControlsExpect.test.mjs`.
 - 96c8b23: the witness child-cap supervisor kills the whole process group of a round, not one pid.
 - 9774b7d: SoakLane rows now match their own reason line, and its scratch dirs are removed.
+- T6 FastBit64 d8 lane: each window forces TurboFan (`%PrepareFunctionForOptimization` before the 2e5-op warm-up, `%OptimizeFunctionOnNextCall`) and verifies it with `%GetOptimizationStatus` before and after the window, plus forced-TurboFan / interpreted calibration probes; an unverified window, an unknown status layout or missing STATUS lines fail closed with a named line and no count verdict; the `--no-turbo-inlining` run's status is now gated (its counts stay REPORTED). Under host load the fixed warm-up let a window measure code not verified TurboFan: 8-way bop-box on HEAD b5526ac was BAD 7 / 16 (alone 0 / 2), and the fixed lane failed 0 / 32 at 16-way and 0 / 16 inlined runs with a window over a count of 2 against 8 / 16 for the frozen b5526ac script in one concurrent A/B burst (run logs: LEDGER B24). PRELIMINARY: shared Apple-silicon Mac, 2026-12-10 / 11, load1 2.19-7.69, Node v26.8.2, d8 15.7.37.
+- controls-runner: a BAD control also prints every indented fail line of its stderr (`  fail: `, capped at 40 + `(+K more)`), so a foreign fail line is not hidden behind the 6-line tail.
+- New `test/Fb64D8Verdict.test.mjs` (27 tests) and fixtures `test/fixtures/fb64-d8-golden.json`, `test/fixtures/controls-bad-stderr.txt`.
 
 ## [1.8.0] - 2026-12-10
 
