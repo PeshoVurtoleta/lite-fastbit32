@@ -53,6 +53,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fb64Variant, LIB_PATH, KEXPORT_KERNELS } from './fb64-variants.mjs';
 import { FB64_LANES, fb64Fixture, fb64LaneCallees, fb64FixtureMoved } from './fb64-lanes.mjs';
+import { fb64D8Verdict } from './fb64-d8-verdict.mjs';
 
 const MASK = 0x0F0F0F0F;       // int32 mask (no bit 31): signedness-safe
 const MASK31 = 0xA5A5A5A5 | 0;  // int32 mask WITH bit 31 (1.8.0 word ops: xor / sd)
@@ -595,19 +596,27 @@ async function measureSmallK(h, fn, base, K) {
 
 // One d8 run of a script in this directory: { skip } when there is no
 // pointer-compressed d8, else { counts: { <window>: scavenges }, results: the
-// RESULT lines, tail }. `flags` go after the four GC flags and before the
-// script, so a caller passing [] spawns exactly the FastBit1024 arguments.
-function d8Lane(script, flags) {
+// RESULT lines, status: the `STATUS ` lines (az-d8), tail }. `flags` go after
+// the four GC flags and before the script, so a caller passing [] spawns
+// exactly the FastBit1024 arguments; `args` (script arguments, d8's global
+// `arguments`) follow the script after `--`, only when non-empty. STATUS lines
+// and d8's "V8 is running with developer-only features ..." banner (printed for
+// --trace-gc, so every run had it before az-d8, FastBit1024's included) stay out
+// of the tail, so its last 3 lines are script output (diagnostic only).
+function d8Lane(script, flags, args = []) {
     const bin = process.env.FASTBIT_D8 || join(homedir(), '.jsvu', 'engines', 'v8', 'd8');
     if (!existsSync(bin)) return { skip: 'no d8 on this host (' + bin + '; set FASTBIT_D8 or install jsvu v8)' };
     let pc = null;
     try { pc = JSON.parse(readFileSync(join(dirname(bin), 'v8_build_config.json'), 'utf8')).pointer_compression; } catch (e) { pc = null; }
     if (pc !== true) return { skip: 'd8 at ' + bin + ' is not a pointer-compressed build (v8_build_config.json pointer_compression=' + pc + ')' };
     const path = fileURLToPath(new URL(script, import.meta.url));
-    const r = spawnSync(bin, ['--expose-gc', '--trace-gc', '--min-semi-space-size=1', '--max-semi-space-size=1', ...flags, path], { encoding: 'utf8', timeout: 60000 });
+    const argv = ['--expose-gc', '--trace-gc', '--min-semi-space-size=1', '--max-semi-space-size=1', ...flags, path];
+    if (args.length > 0) argv.push('--', ...args);
+    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: 60000 });
     const out = (r.stdout || '') + (r.stderr || '');
     const counts = {};
     const results = [];
+    const status = [];
     let cur = null;
     for (const line of out.split('\n')) {
         const mb = /^MARK begin (\S+)/.exec(line);
@@ -615,8 +624,9 @@ function d8Lane(script, flags) {
         if (line.startsWith('MARK end')) { cur = null; continue; }
         if (cur !== null && line.includes('Scavenge')) counts[cur]++;
         if (line.startsWith('RESULT ')) results.push(line);
+        if (line.startsWith('STATUS ')) status.push(line);
     }
-    return { counts, results, tail: out.split('\n').filter((l) => l && !l.includes('Scavenge')).slice(-3).join(' | ') };
+    return { counts, results, status, tail: out.split('\n').filter((l) => l && !l.includes('Scavenge') && !l.startsWith('STATUS ') && !l.startsWith('V8 is running with developer-only features')).slice(-3).join(' | ') };
 }
 
 // The FastBit1024 loadFrom lane (d8-loadfrom.mjs): { skip } or { loads, box, result, tail }.
@@ -1136,18 +1146,22 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
 // (result ok, box >= 2), its three counts REPORTED. A missing or non-numeric
 // read / store / mutator count fails closed in either run, REPORTED or not.
 // No d8 / not pointer-compressed = one named SKIP (measures.fb64D8.skip), never ok.
-function fb64D8Run(flags) {
-    const d = d8Lane('./d8-fb64.mjs', flags);
+// az-d8 (PLAN-d8 task 3): d8-fb64.mjs forces TurboFan before each window and
+// prints STATUS lines (pre / post per window + two layout probes), so every run
+// gets --allow-natives-syntax; fb64D8Verdict (fb64-d8-verdict.mjs) gates the
+// STATUS words of BOTH runs (the --no-turbo-inlining counts stay REPORTED) and
+// gives an unverified run a named fail-closed line instead of a count verdict.
+// `args` = d8-fb64.mjs script arguments (['never'] = the must-fail mode).
+export function fb64D8Run(flags, args = []) {
+    const d = d8Lane('./d8-fb64.mjs', ['--allow-natives-syntax', ...flags], args);
     if (d.skip !== undefined) return d;
     let result = null;
     for (const line of d.results) {
         const rm = /^RESULT ok=(true|false)\b/.exec(line);
         if (rm) result = rm[1] === 'true';
     }
-    return { read: d.counts.read, store: d.counts.store, mutator: d.counts.mutator, box: d.counts.box, result, tail: d.tail };
+    return { read: d.counts.read, store: d.counts.store, mutator: d.counts.mutator, box: d.counts.box, result, tail: d.tail, status: d.status };
 }
-
-const isCount = (n) => Number.isInteger(n) && n >= 0;
 
 function fb64D8Lane(ctx, fails) {
     const inl = fb64D8Run([]);
@@ -1155,9 +1169,6 @@ function fb64D8Lane(ctx, fails) {
     const noinl = fb64D8Run(['--no-turbo-inlining']);
     if (noinl.skip !== undefined) { ctx.measures.fb64D8 = { skip: noinl.skip }; fails.push('T6 FB64 d8: the --no-turbo-inlining run skipped after the inlined run ran (' + noinl.skip + ') -- fail closed'); return; }
     ctx.measures.fb64D8 = { inl, noinl };
-    if (inl.result !== true || !(inl.read <= 2) || !(inl.store <= 2) || !(inl.mutator <= 2) || !(inl.box >= 2)) fails.push('T6 FB64 d8: inlined lane read scavenges=' + inl.read + ', store scavenges=' + inl.store + ', mutator scavenges=' + inl.mutator + ' (each expected <= 2 per 1e6 ops), box control=' + inl.box + ' (expected >= 2), result=' + inl.result + ' -- ' + inl.tail);
-    if (noinl.result !== true || !(noinl.box >= 2)) fails.push('T6 FB64 d8: --no-turbo-inlining lane harness not clean: box control=' + noinl.box + ' (expected >= 2), result=' + noinl.result + ' (read scavenges=' + noinl.read + ', store scavenges=' + noinl.store + ', mutator scavenges=' + noinl.mutator + ' REPORTED, not gated) -- ' + noinl.tail);
-    for (const [run, x] of [['inlined', inl], ['--no-turbo-inlining', noinl]]) {
-        if (!isCount(x.read) || !isCount(x.store) || !isCount(x.mutator)) fails.push('T6 FB64 d8: ' + run + ' lane read / store / mutator window count missing or not a count (read=' + x.read + ', store=' + x.store + ', mutator=' + x.mutator + ') -- fail closed -- ' + x.tail);
-    }
+    for (const line of fb64D8Verdict('inlined', inl, true)) fails.push(line);
+    for (const line of fb64D8Verdict('--no-turbo-inlining', noinl, false)) fails.push(line);
 }

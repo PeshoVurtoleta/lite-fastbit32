@@ -8,6 +8,9 @@
 // A control may also carry `expect` (a RegExp): its stderr must match it, so a
 // control that must fail for ONE reason cannot pass by failing for another.
 // Every non-cheap control carries one (controls.mjs nonCheapNoExpect).
+// A BAD control (either BAD branch) also prints, after its stderr tail, one
+// "fail:" line per fail-block line of its stderr (controls.mjs: the /^  \S/
+// lines, capped at 40 + "(+K more)"), so a foreign fail line shows.
 // A control may carry `nodeFlags` (an array): appended after NODE_FLAGS for its
 // child only (t7-frame-pin: --jitless).
 //
@@ -43,7 +46,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { CONTROLS, CONTROL_NAMES, CONTROL_CAP_MS, SOAK_SEGMENTS, controlCapMs } from './controls.mjs';
+import { CONTROLS, CONTROL_NAMES, CONTROL_CAP_MS, SOAK_SEGMENTS, controlCapMs, failBlockLines } from './controls.mjs';
 import { t6Floor } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -117,6 +120,7 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
         bad++;
         console.error('[control ' + name + '] ' + spawnBad + ' -> BAD');
         if (stderr) console.error('  stderr tail: ' + stderr.split('\n').slice(-6).join(' | '));
+        for (const l of failBlockLines(stderr)) console.error('  fail: ' + l);
         continue;
     }
     const code = res.status;
@@ -128,6 +132,7 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
         bad++;
         console.error('  expected exit 1 with "FAIL <tier>" for EVERY one of ' + control.tiers.join(',') + (missing.length ? ' (missing: ' + missing.join(',') + ')' : '') + (expectOk ? '' : ' and stderr matching ' + control.expect));
         if (stderr) console.error('  stderr tail: ' + stderr.split('\n').slice(-6).join(' | '));
+        for (const l of failBlockLines(stderr)) console.error('  fail: ' + l);
     }
 }
 

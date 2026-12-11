@@ -1,0 +1,117 @@
+{
+  "unit": "az-d8 task 0(a)+(b)",
+  "commit": "b5526ac",
+  "fastbit32Sha256": "ca3c360f8475efcd066fcf9cca85d76a78119b9c903a53dc4e7a9f82c2ba0060",
+  "d8FB64Sha256": "bbb419da791c603f5c36b6f8f7e9bd0fbc746661bdd4843aef5a00ee564fc2c9",
+  "t6AllocSha256": "9a8c9b4235d578410fa3a1682e90ec913cc0c6ec3fb7f912b3c28a8e581713ef",
+  "d8": {
+    "bin": "~/.jsvu/engines/v8/d8",
+    "version": "15.7.37"
+  },
+  "argv": {
+    "inlined": [
+      "--expose-gc",
+      "--trace-gc",
+      "--min-semi-space-size=1",
+      "--max-semi-space-size=1",
+      "test/torture/d8-fb64.mjs"
+    ],
+    "--no-turbo-inlining": [
+      "--expose-gc",
+      "--trace-gc",
+      "--min-semi-space-size=1",
+      "--max-semi-space-size=1",
+      "--no-turbo-inlining",
+      "test/torture/d8-fb64.mjs"
+    ]
+  },
+  "result": {
+    "inlined": "RESULT ok=true lo=1073741824 hi=-1073741825 reads=1200000 stores=1200000 muts=1200000 sink=150000000,3600000,1200000,1200000,3600000,1200000,3000000,76800000,1200000",
+    "--no-turbo-inlining": "RESULT ok=true lo=1073741824 hi=-1073741825 reads=1200000 stores=1200000 muts=1200000 sink=150000000,3600000,1200000,1200000,3600000,1200000,3000000,76800000,1200000"
+  },
+  "failStrings": [
+    {
+      "name": "inlined counts read=23 store=3 mutator=0 box=5 result=true",
+      "inl": {
+        "read": 23,
+        "store": 3,
+        "mutator": 0,
+        "box": 5,
+        "result": true,
+        "tail": "T"
+      },
+      "noinl": {
+        "read": 0,
+        "store": 0,
+        "mutator": 0,
+        "box": 5,
+        "result": true,
+        "tail": "T"
+      },
+      "lines": [
+        "T6 FB64 d8: inlined lane read scavenges=23, store scavenges=3, mutator scavenges=0 (each expected <= 2 per 1e6 ops), box control=5 (expected >= 2), result=true -- T"
+      ]
+    },
+    {
+      "name": "noinline harness result=false box=1",
+      "inl": {
+        "read": 0,
+        "store": 0,
+        "mutator": 0,
+        "box": 5,
+        "result": true,
+        "tail": "T"
+      },
+      "noinl": {
+        "read": 0,
+        "store": 0,
+        "mutator": 0,
+        "box": 1,
+        "result": false,
+        "tail": "T"
+      },
+      "lines": [
+        "T6 FB64 d8: --no-turbo-inlining lane harness not clean: box control=1 (expected >= 2), result=false (read scavenges=0, store scavenges=0, mutator scavenges=0 REPORTED, not gated) -- T"
+      ]
+    },
+    {
+      "name": "inlined read=undefined",
+      "inl": {
+        "store": 0,
+        "mutator": 0,
+        "box": 5,
+        "result": true,
+        "tail": "T"
+      },
+      "noinl": {
+        "read": 0,
+        "store": 0,
+        "mutator": 0,
+        "box": 5,
+        "result": true,
+        "tail": "T"
+      },
+      "lines": [
+        "T6 FB64 d8: inlined lane read scavenges=undefined, store scavenges=0, mutator scavenges=0 (each expected <= 2 per 1e6 ops), box control=5 (expected >= 2), result=true -- T",
+        "T6 FB64 d8: inlined lane read / store / mutator window count missing or not a count (read=undefined, store=0, mutator=0) -- fail closed -- T"
+      ]
+    },
+    {
+      "name": "noinline skip",
+      "inl": {
+        "read": 0,
+        "store": 0,
+        "mutator": 0,
+        "box": 5,
+        "result": true,
+        "tail": "T"
+      },
+      "noinl": {
+        "skip": "S"
+      },
+      "lines": [
+        "T6 FB64 d8: the --no-turbo-inlining run skipped after the inlined run ran (S) -- fail closed"
+      ]
+    }
+  ]
+}

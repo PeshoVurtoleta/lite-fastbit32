@@ -10,8 +10,26 @@
 // gates it). T6 runs this twice: as is (inlined) and under --no-turbo-inlining.
 // Three windows, each GATED <= 2 scavenges per 1e6 ops in the inlined run and
 // REPORTED in the --no-turbo-inlining run (SPEC-fastbit64 A6 + A8 + A10). Each is
-// 1e6 ops after a 2e5-op warm-up (TurboFan), with NO gc() between the warm-up and
-// the window (A10: with gc() a post-gc() re-tier transient reads 2 / 2-3).
+// 1e6 ops after a 2e5-op warm-up, with NO gc() between the warm-up and the window
+// (A10: with gc() a post-gc() re-tier transient reads 2 / 2-3).
+// az-d8 (PLAN-d8 task 1): the warm-up alone did not make the window TurboFan --
+// under host load the concurrent tier-up was not done when the window call
+// started and the window measured boxing pre-TurboFan code (16-way load: 22/32
+// runs read 3-43 scavenges; .handoff/evidence/az/bopdiag/). So each window's
+// cold prologue (arm) runs %PrepareFunctionForOptimization BEFORE the warm-up
+// (d8 aborts on a forced call of an unprepared function), the warm-up, then
+// %OptimizeFunctionOnNextCall + f(0): a synchronous TurboFan compile on this
+// thread that host load cannot delay. f(0) runs no op, so every op count stays
+// even and RESULT is unchanged (xor / invert flip back on an even count). Still
+// NO gc() (A10). This script needs --allow-natives-syntax (fb64D8Run passes it).
+// `STATUS <key> <int>` = %GetOptimizationStatus of the window function, printed
+// before MARK begin (<w>-pre) and after MARK end (<w>-post) of each window; after
+// the box window two calibration probes (probe-tf: forced TurboFan, probe-interp:
+// run once) let the node side decode the bit layout (harness.mjs, LEDGER law 4).
+// fb64-d8-verdict.mjs gates them: a window not TurboFan pre AND post gets no
+// count verdict, only a named fail-closed line. Script argument `never` (d8
+// ... d8-fb64.mjs -- never) = the must-fail mode: %NeverOptimizeFunction on each
+// window function instead of the forced compile, so every window line must fire.
 // Window "read": read and return the words (lo / hi getters), ask count / highest /
 // lowest, save an image (saveInto, a store into an Int32Array, never into a
 // FastBit64) and compare the words (equalsWords); NO store into a FastBit64.
@@ -85,18 +103,34 @@ function mutMix(n) {
 const BOX = [{}];
 function boxes(n) { for (let i = 0; i < n; i++) { BOX[0] = i + 0.5; SINK[0] = (SINK[0] + (BOX[0] | 0)) | 0; } }
 
-readMix(200000);
+// d8 hands the words after `--` to the script as the global `arguments`
+const NEVER = typeof arguments !== 'undefined' && Array.prototype.indexOf.call(arguments, 'never') >= 0;
+function arm(f, warm) {
+    if (NEVER) { %NeverOptimizeFunction(f); f(warm); return; }
+    %PrepareFunctionForOptimization(f);
+    f(warm);
+    %OptimizeFunctionOnNextCall(f);
+    f(0);
+}
+
+arm(readMix, 200000);
+print('STATUS read-pre ' + %GetOptimizationStatus(readMix));
 print('MARK begin read');
 readMix(1000000);
 print('MARK end');
-storeMix(200000);
+print('STATUS read-post ' + %GetOptimizationStatus(readMix));
+arm(storeMix, 200000);
+print('STATUS store-pre ' + %GetOptimizationStatus(storeMix));
 print('MARK begin store');
 storeMix(1000000);
 print('MARK end');
-mutMix(200000);
+print('STATUS store-post ' + %GetOptimizationStatus(storeMix));
+arm(mutMix, 200000);
+print('STATUS mutator-pre ' + %GetOptimizationStatus(mutMix));
 print('MARK begin mutator');
 mutMix(1000000);
 print('MARK end');
+print('STATUS mutator-post ' + %GetOptimizationStatus(mutMix));
 const s0 = SINK[0], s1 = SINK[1], s2 = SINK[2], s3 = SINK[3], s4 = SINK[4], s5 = SINK[5], s6 = SINK[6];
 const s7 = SINK[7], s8 = SINK[8];
 boxes(2000);
@@ -104,6 +138,16 @@ gc();
 print('MARK begin box');
 boxes(500000);
 print('MARK end');
+// calibration probes (cold, after every window): distinct source text each
+const probeTf = function (x) { return (x + 1) | 0; };
+%PrepareFunctionForOptimization(probeTf);
+probeTf(1); probeTf(2);
+%OptimizeFunctionOnNextCall(probeTf);
+probeTf(3);
+print('STATUS probe-tf ' + %GetOptimizationStatus(probeTf));
+const probeInterp = function (x) { return (x + 2) | 0; };
+probeInterp(1);
+print('STATUS probe-interp ' + %GetOptimizationStatus(probeInterp));
 const ok = w.lo === LO && w.hi === HI && a.lo === LO && a.hi === HI &&
     IMG[1] === LO && IMG[2] === HI &&
     s0 === ((WANT_COUNT + WANT_HIGHEST + WANT_LOWEST) * reads) && s1 === WANT_END * reads && s2 === reads &&
