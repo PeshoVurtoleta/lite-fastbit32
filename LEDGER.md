@@ -684,8 +684,24 @@ cross-platform half.
   line and no count verdict).
 - **Gate.** `test/torture/fb64-d8-verdict.mjs` (the verdict) and `test/torture/t6-alloc.mjs` `fb64D8Lane`;
   `test/Fb64D8Verdict.test.mjs` (27 tests, including the M3b source-count row: `fb64D8Lane` hands both runs to the
-  verdict). The registry control `fb64-d8-unoptimized` is NOT yet registered (group B); until then the source count
-  stands in as the must-fail proof for a dropped verdict call in either run.
+  verdict). The registry control `fb64-d8-unoptimized` is registered (unit bb-g, burst bb, uncommitted on HEAD 0b94d14;
+  approved snapshot `.handoff/approved/bb-g/`): it sets the lane's never mode for both runs, and its exclusive expect
+  requires all 6 window lines (3 inlined, 3 `--no-turbo-inlining`: read, store, mutator) with no foreign fail line.
+  Revert checks, all PRELIMINARY (shared Apple-silicon Mac, 2026-12-11 06:21-06:23 UTC, load1 3.41 at start, Node
+  v26.8.2, d8 15.7.37), on the bb-g r1 files (r2 changed one comment word each in `controls.mjs` and `t6-alloc.mjs`):
+  the bb-g control is ok, runner exit 0 in 26 s (`.handoff/evidence/bb/b1/runner-head-ok.log`); with HEAD 0b94d14's
+  `t6-alloc.mjs` (sha256 7b4ac520; its lane never passes `never`) T6 stays green and the control is BAD "left T6 GREEN (decorative
+  gate)" (`b1/runner-frozen-t6.log`); M3b (the `--no-turbo-inlining` verdict call dropped, so only the 3 inlined lines
+  print) is BAD (`b1/runner-m3b.log`); a lane that passes `never` to the inlined run only (3 inlined lines) is BAD
+  (`b1/runner-never-inlined-only.log`); one that passes it to the `--no-turbo-inlining` run only (3 such lines) is BAD
+  (`b1/runner-never-noinl-only.log`). controls-runner prints a named d8 SKIP line without a pointer-compressed d8, and
+  `soak-lane.mjs check --controls` now needs `--d8 ran|skip` (soak-nightly passes the matrix value). The M3b
+  source-count row is KEPT: the hosted ci legs and the macOS nightly leg have no d8, so there the control only SKIPs;
+  it runs only on the ubuntu nightly legs (d8=ran) and on a local jsvu host. Gate list adds `test/Fb64D8Control.test.mjs`
+  (15 tests) and 8 `bb-g A4` rows in `test/SoakLane.test.mjs` (43 -> 51 tests); `Fb64D8Verdict.test.mjs` still has 27
+  tests. Evidence, not a gate: SoakLane, Fb64D8Control, FastBit64TortureQA and Fb64D8Verdict `.test.mjs` on the
+  approved files ran 100 tests, 100 pass, 0 fail (`.handoff/evidence/bb/fix-r1/tests.log`; batch from 2026-12-11
+  07:18 UTC per its provenance.txt; quiet-lock PRELIMINARY load1 3.37; untimed).
 
 ---
 
