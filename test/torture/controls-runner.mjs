@@ -42,12 +42,24 @@
 // 14 a control whose tiers include T6 is not spawned (torture.mjs would refuse it
 // with exit 1): it prints "[control <name>] SKIP tiers=..: <reason>" and is
 // counted in the success line, never read as ok. Named on argv, it skips the same.
+//
+// bb-g: a control marked `d8: true` (controls.mjs D8_CONTROL_NAMES) needs a
+// pointer-compressed d8. The runner probes once, after the T6 floor, with the
+// probe the lane uses (d8-probe.mjs d8Probe); with no such d8 the control is not
+// spawned (its lane would SKIP and leave T6 green): it prints
+// "[control <name>] SKIP tiers=<tiers>: d8 SKIP: <probe reason>" and is counted
+// in the success line, never read as ok. The T6-floor SKIP takes precedence.
+// Success line (stdout): "controls ok"; with skips
+// "controls ok (N T6 controls skipped: V8 <v> < 14)",
+// "controls ok (M d8 controls skipped: no pointer-compressed d8)", or both:
+// "controls ok (N T6 controls skipped: V8 <v> < 14; M d8 controls skipped: no pointer-compressed d8)".
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { CONTROLS, CONTROL_NAMES, CONTROL_CAP_MS, SOAK_SEGMENTS, controlCapMs, failBlockLines } from './controls.mjs';
 import { t6Floor } from './harness.mjs';
+import { d8Probe } from './d8-probe.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENTRY = join(HERE, '..', 'torture.mjs');
@@ -102,14 +114,21 @@ try {
     console.error('controls-runner: ' + e.message);
     process.exit(1);
 }
+const D8_SKIP = d8Probe().skip;
 let bad = 0;
 let t6Skipped = 0;
+let d8Skipped = 0;
 
 for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
     const control = CONTROLS[name];
     if (T6_SKIP !== null && control.tiers.includes('T6')) {
         console.error('[control ' + name + '] SKIP tiers=' + control.tiers.join(',') + ': ' + T6_SKIP);
         t6Skipped++;
+        continue;
+    }
+    if (control.d8 === true && D8_SKIP !== null) {
+        console.error('[control ' + name + '] SKIP tiers=' + control.tiers.join(',') + ': d8 SKIP: ' + D8_SKIP);
+        d8Skipped++;
         continue;
     }
     const cap = capFor(control);
@@ -152,7 +171,10 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
 }
 
 if (bad === 0) {
-    console.log(t6Skipped > 0 ? 'controls ok (' + t6Skipped + ' T6 controls skipped: V8 ' + process.versions.v8 + ' < 14)' : 'controls ok');
+    const skips = [];
+    if (t6Skipped > 0) skips.push(t6Skipped + ' T6 controls skipped: V8 ' + process.versions.v8 + ' < 14');
+    if (d8Skipped > 0) skips.push(d8Skipped + ' d8 controls skipped: no pointer-compressed d8');
+    console.log(skips.length > 0 ? 'controls ok (' + skips.join('; ') + ')' : 'controls ok');
     process.exit(0);
 } else {
     console.error(bad + ' control(s) misbehaved');

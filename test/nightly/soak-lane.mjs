@@ -12,6 +12,9 @@
 //   node test/nightly/soak-lane.mjs check --d8 ran|skip --cycles <n>
 //       [--torture <log>]... [--controls <log>] [--soak-controls <log>]
 //       Exit 1 when any log shows a problem (each printed), else "check ok".
+//       --d8 is required for --torture AND --controls logs (no default): on a
+//       d8=skip leg each controls.mjs D8_CONTROL_NAMES control must print its
+//       named "d8 SKIP:" line, on a d8=ran leg its "-> ok" line.
 //   node test/nightly/soak-lane.mjs result --out <dir>
 //       Writes <dir>/soak-result.json from <dir>/seeds.json + the OUTCOME_* env.
 //
@@ -210,23 +213,68 @@ export function checkTortureLog(text, opts) {
     return problems;
 }
 
+const CONTROLS_OPTS = ['d8', 'd8Names'];
+// the runner's d8 SKIP line for a d8: true control (controls-runner.mjs, bb-g DECISIONS), after "[control <n>] "
+const D8_CONTROL_SKIP = /^SKIP tiers=T6: d8 SKIP: \S/;
+
 // Problems in ONE `npm run torture:controls [-- names]` log. `names` = the
 // controls that must each print exactly one "-> ok" line; does-not-exist is
 // always required (the runner always runs it).
-export function checkControlsLog(text, names) {
+// opts (optional, a plain object): { d8, d8Names }. A non-empty d8Names (the d8: true
+// controls, controls.mjs D8_CONTROL_NAMES) makes the leg's d8 state decide what those
+// controls must print; d8 has no default (law 5: either default fails open or misleads):
+//   d8 'ran'  -> the rules above; each d8 name must also print exactly one "-> ok" line.
+//   d8 'skip' -> each d8 name prints exactly one "[control <n>] SKIP tiers=T6: d8 SKIP:
+//                <reason>" line and nothing else; the one success line is exactly
+//                "controls ok (K d8 controls skipped: no pointer-compressed d8)" with
+//                K = the number of d8 names. A plain "controls ok", the T6-floor form or
+//                any other SKIP line is a problem.
+//   anything else (undefined included) -> a problem naming option d8.
+// No / empty d8Names (the --soak-controls log, which has no d8 control) = the rules
+// above, d8 unread; cmdCheck refuses an empty D8_CONTROL_NAMES so the CLI cannot
+// reach that case for --controls.
+export function checkControlsLog(text, names, opts = {}) {
     const problems = [];
     if (!Array.isArray(names) || names.length === 0) problems.push('names must be a non-empty array');
+    let d8;
+    let d8Set = new Set();
+    if (opts === null || typeof opts !== 'object' || Object.getPrototypeOf(opts) !== Object.prototype) {
+        problems.push('opts must be a plain object, got ' + (opts === null ? 'null' : Array.isArray(opts) ? 'an array' : typeof opts));
+    } else {
+        for (const k of Object.keys(opts)) {
+            if (CONTROLS_OPTS.includes(k)) continue;
+            const hint = CONTROLS_OPTS.find((o) => o.toLowerCase() === k.toLowerCase());
+            problems.push('unknown option ' + JSON.stringify(k) + (hint ? ' (did you mean ' + JSON.stringify(hint) + '?)' : ' (options: ' + CONTROLS_OPTS.join(', ') + ')'));
+        }
+        const dn = opts.d8Names;
+        if (dn !== undefined) {
+            if (Array.isArray(dn) && dn.every((n) => typeof n === 'string' && n !== '')) d8Set = new Set(dn);
+            else problems.push('option d8Names must be an array of control names, got ' + JSON.stringify(dn));
+        }
+        d8 = opts.d8;
+        if (d8Set.size > 0 && d8 !== 'ran' && d8 !== 'skip') problems.push('option d8 must be "ran" or "skip" when d8Names is non-empty, got ' + JSON.stringify(d8));
+    }
     if (typeof text !== 'string' || text === '') {
         problems.push('empty controls log');
         return problems;
     }
+    const skipLeg = d8Set.size > 0 && d8 === 'skip';
     const lines = linesOf(text);
-    const okLines = countExact(lines, 'controls ok');
-    if (okLines !== 1) problems.push('stdout "controls ok" line count ' + okLines + ' (want exactly 1)');
+    const okWant = skipLeg ? 'controls ok (' + d8Set.size + ' d8 controls skipped: no pointer-compressed d8)' : 'controls ok';
+    const okLines = countExact(lines, okWant);
+    if (okLines !== 1) problems.push('stdout ' + JSON.stringify(okWant) + ' line count ' + okLines + ' (want exactly 1)');
+    // 'skip': the d8 names owe a d8 SKIP line, not an ok line; otherwise they owe an ok line
     const want = new Set(Array.isArray(names) ? names : []);
+    for (const n of d8Set) {
+        if (skipLeg) want.delete(n);
+        else want.add(n);
+    }
     const seen = new Map();
+    const d8Skips = new Map();
     for (const l of lines) {
-        if (l.startsWith('controls ok (')) problems.push('controls skipped: ' + l);
+        if (skipLeg && l === okWant) { /* counted above */ }
+        else if (l.startsWith('controls ok (')) problems.push('controls skipped: ' + l);
+        else if (skipLeg && l === 'controls ok') problems.push('plain "controls ok" on a d8=skip leg (want ' + JSON.stringify(okWant) + ')');
         else if (/misbehaved/.test(l)) problems.push('failure line: ' + l);
         const m = /^\[control (\S+)\] (.*)$/.exec(l);
         if (!m) continue;
@@ -235,6 +283,11 @@ export function checkControlsLog(text, names) {
         if (name === 'does-not-exist') {
             if (rest !== 'exit=2 -> ok (exit 2)') problems.push('does-not-exist: ' + rest);
             seen.set(name, (seen.get(name) || 0) + 1);
+            continue;
+        }
+        if (skipLeg && d8Set.has(name)) {
+            if (D8_CONTROL_SKIP.test(rest)) d8Skips.set(name, (d8Skips.get(name) || 0) + 1);
+            else problems.push('d8 control ' + name + ' on a d8=skip leg: ' + rest + ' (want only "SKIP tiers=T6: d8 SKIP: <reason>")');
             continue;
         }
         // a control outside `names` is not required, but a SKIP or a non-ok line still counts
@@ -246,6 +299,12 @@ export function checkControlsLog(text, names) {
     for (const n of [...want, 'does-not-exist']) {
         const c = seen.get(n) || 0;
         if (c !== 1) problems.push('control ' + n + ': ' + c + ' ok line(s) (want 1)');
+    }
+    if (skipLeg) {
+        for (const n of d8Set) {
+            const c = d8Skips.get(n) || 0;
+            if (c !== 1) problems.push('d8 control ' + n + ': ' + c + ' "SKIP tiers=T6: d8 SKIP:" line(s) on a d8=skip leg (want 1)');
+        }
     }
     return problems;
 }
@@ -338,8 +397,11 @@ async function cmdCheck(argv) {
         for (const p of checkTortureLog(read(f), { d8, cycles })) all.push(f + ': ' + p);
     }
     if (ctl.length > 0) {
-        const { CONTROL_NAMES } = await import('../torture/controls.mjs');
-        for (const f of ctl) for (const p of checkControlsLog(read(f), CONTROL_NAMES)) all.push(f + ': ' + p);
+        const { CONTROL_NAMES, D8_CONTROL_NAMES } = await import('../torture/controls.mjs');
+        // fail closed: a lost export would silently drop the d8 rules; --d8 has no default
+        if (!Array.isArray(D8_CONTROL_NAMES) || D8_CONTROL_NAMES.length === 0) all.push('controls.mjs D8_CONTROL_NAMES missing or empty (the --controls d8 rules need it)');
+        if (d8 !== 'ran' && d8 !== 'skip') all.push('--controls needs --d8 ran|skip (the leg\'s d8 state), got ' + JSON.stringify(d8));
+        for (const f of ctl) for (const p of checkControlsLog(read(f), CONTROL_NAMES, { d8, d8Names: D8_CONTROL_NAMES })) all.push(f + ': ' + p);
     }
     for (const f of soak) for (const p of checkControlsLog(read(f), SOAK_CONTROL_NAMES)) all.push(f + ': ' + p);
     for (const p of all) console.error('soak-lane check: ' + p);

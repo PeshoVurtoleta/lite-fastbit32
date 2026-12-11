@@ -18,7 +18,12 @@
 # history, and under CI=true (GitHub sets it) a missing driver FAILS. The history step below refuses a
 # shallow clone up front.
 # Known explicit SKIP: the T6 FastBit1024 d8 pointer-compressed lane needs a jsvu d8 (FASTBIT_D8); runners have
-# none, so torture prints "MEASURE FastBit1024 d8 ... lane SKIP: <reason>" on stderr.
+# none, so torture prints "MEASURE FastBit1024 d8 ... lane SKIP: <reason>" on stderr. For the same reason, on the
+# node 26 legs torture:controls prints "[control <name>] SKIP tiers=T6: d8 SKIP: <reason>" for each d8 control
+# (controls.mjs D8_CONTROL_NAMES: fb64-d8-unoptimized) and ends "controls ok (K d8 controls skipped: no
+# pointer-compressed d8)"; below V8 14 the T6 SKIP below takes precedence. The d8 controls run (must-fail teeth)
+# only where a pointer-compressed d8 exists: soak-nightly.yml's d8=ran legs and a local torture:controls on a
+# jsvu host.
 # Known named SKIP (CI-5, maintainer ruling 2026-11-05 "T6 needs V8 >= 14; named SKIP"): on node 20 / 22 / 24
 # (V8 11-13) torture prints "T6 SKIP: ..." and "[T6] SKIP", and torture:controls prints
 # "[control <name>] SKIP tiers=T6: ..." for each T6 control; T6 and the B/op claims are gated on the

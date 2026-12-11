@@ -7,13 +7,12 @@
 // 0x2000 marked for deoptimization; forced TurboFan 0x29, interpreted 0x41).
 
 import { test } from 'node:test';
-import { readFileSync, existsSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 import { fb64D8Statuses, fb64D8Verdict } from './torture/fb64-d8-verdict.mjs';
 import { failBlockLines } from './torture/controls.mjs';
+import { d8Probe } from './torture/d8-probe.mjs';
 
 const KEYS = ['read-pre', 'read-post', 'store-pre', 'store-post', 'mutator-pre', 'mutator-post', 'probe-tf', 'probe-interp'];
 const HERE = new URL('.', import.meta.url);
@@ -220,8 +219,9 @@ test('controls-runner.mjs prints `  fail: ` in exactly 2 BAD branches (source co
     assert.ok(RUNNER_SRC.includes('failBlockLines'));
 });
 
-// az-d8 review A NIT (M3b): fb64D8Lane must hand BOTH runs to the verdict; until the registry control
-// fb64-d8-unoptimized lands (group B), this source count is the only thing that sees a dropped call.
+// az-d8 review A NIT (M3b), bb-g KEEP: the registry control fb64-d8-unoptimized now proves a dropped verdict call
+// behaviourally, but only where a pointer-compressed d8 exists. The hosted ci / nightly legs have no d8 (the control
+// only SKIPs there), so this source count stays the only PR-time check that sees a dropped call.
 test('t6-alloc.mjs fb64D8Lane calls fb64D8Verdict once per run (source count; M3b)', () => {
     const src = readFileSync(new URL('./torture/t6-alloc.mjs', HERE), 'utf8');
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
@@ -232,14 +232,9 @@ test('t6-alloc.mjs fb64D8Lane calls fb64D8Verdict once per run (source count; M3
 });
 
 // ---- live d8 rows (SKIP-safe, mirror t6-alloc.mjs d8Lane's skip rules) ----------------------------
-function d8Skip() {
-    const bin = process.env.FASTBIT_D8 || join(homedir(), '.jsvu', 'engines', 'v8', 'd8');
-    if (!existsSync(bin)) return 'no d8 on this host (' + bin + '; set FASTBIT_D8 or install jsvu v8)';
-    let pc = null;
-    try { pc = JSON.parse(readFileSync(join(dirname(bin), 'v8_build_config.json'), 'utf8')).pointer_compression; } catch (e) { pc = null; }
-    return pc === true ? false : 'd8 at ' + bin + ' is not a pointer-compressed build (pointer_compression=' + pc + ')';
-}
-const D8_SKIP = d8Skip();
+// one shared probe (test/torture/d8-probe.mjs): skip is null (run) or the named reason string; node:test wants false / string
+const D8_PROBE_SKIP = d8Probe().skip;
+const D8_SKIP = D8_PROBE_SKIP === null ? false : D8_PROBE_SKIP;
 
 test('live d8: never-mode inlined run -> exactly 3 window-not-verified lines (read, store, mutator)', { skip: D8_SKIP }, async () => {
     const { fb64D8Run } = await import('./torture/t6-alloc.mjs');

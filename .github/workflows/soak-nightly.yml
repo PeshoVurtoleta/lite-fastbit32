@@ -8,7 +8,9 @@
 # `npm run torture` (TORTURE_FAST unset) with TORTURE_SOAK_CYCLES = the nightly volume (default 16384 = 4x push),
 # checked by test/nightly/soak-lane.mjs (every tier line, the postDrainKB count = cycles / 1024, the d8 lane);
 # then torture:controls at push volume and the two T7 controls at the nightly volume (must-fail teeth).
-# A `[T6] SKIP` line, a skipped control or a missing d8 line turns the leg red.
+# A `[T6] SKIP` line, a skipped control or a missing d8 line turns the leg red. The d8 controls
+# (controls.mjs D8_CONTROL_NAMES, e.g. fb64-d8-unoptimized) follow the leg's d8: `-> ok` on a d8=ran leg, their
+# named `[control <name>] SKIP tiers=T6: d8 SKIP: <reason>` line on a d8=skip leg; the other side is red.
 # d8 (ubuntu legs): V8 15.7.37 linux64, pointer-compressed, from the URL jsvu 3.0.5 resolves for
 # `jsvu --os=linux64 v8@15.7.37`, pinned by sha256. jsvu itself is not run: under node 26 (3.0.5 and 3.0.6) its
 # extract step exits 0 having installed nothing, and a versioned jsvu install drops v8_build_config.json, which
@@ -159,15 +161,17 @@ jobs:
           : "${SOAK_SEED_3:?}" "${NIGHTLY_CYCLES:?}"
           { echo "replay: TORTURE_SEED=$SOAK_SEED_3 TORTURE_SOAK_CYCLES=$NIGHTLY_CYCLES npm run torture"; TORTURE_SEED="$SOAK_SEED_3" TORTURE_SOAK_CYCLES="$NIGHTLY_CYCLES" npm run torture; } 2>&1 | tee "$SOAK_OUT/torture-seed-3.log"
           node test/nightly/soak-lane.mjs check --d8 "$MATRIX_D8" --cycles "$NIGHTLY_CYCLES" --torture "$SOAK_OUT/torture-seed-3.log"
-      # S-6: every control at push volume (TORTURE_SOAK_CYCLES unset here): exactly `controls ok`, one `-> ok`
-      # per CONTROL_NAMES entry + does-not-exist
+      # S-6: every control at push volume (TORTURE_SOAK_CYCLES unset here): one `-> ok` per CONTROL_NAMES entry +
+      # does-not-exist and exactly `controls ok`; on a d8=skip leg each D8_CONTROL_NAMES control prints its d8 SKIP
+      # line instead and the success line is exactly `controls ok (K d8 controls skipped: no pointer-compressed d8)`.
+      # --d8 is required (no default: law 5).
       - name: torture:controls
         id: controls
         if: "!cancelled() && steps.seeds.outcome == 'success' && steps.install.outcome == 'success'"
         timeout-minutes: 40
         run: |
           npm run torture:controls 2>&1 | tee "$SOAK_OUT/controls.log"
-          node test/nightly/soak-lane.mjs check --controls "$SOAK_OUT/controls.log"
+          node test/nightly/soak-lane.mjs check --d8 "$MATRIX_D8" --controls "$SOAK_OUT/controls.log"
       # S-6: the T7 must-fail controls at the nightly volume (the nightly T7 gate keeps its teeth)
       # the runner caps each T7 control at max(600 s, segments x 60 s) = 960 s at the 16384 ceiling < this 30-min step
       - name: torture:controls soak-stash soak-retain (nightly volume)

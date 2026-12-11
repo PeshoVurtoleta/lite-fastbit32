@@ -47,13 +47,12 @@
 
 import { measureOps, GcProfiler, checkNoGc } from '@zakkster/lite-gc-profiler';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { fb64Variant, LIB_PATH, KEXPORT_KERNELS } from './fb64-variants.mjs';
 import { FB64_LANES, fb64Fixture, fb64LaneCallees, fb64FixtureMoved } from './fb64-lanes.mjs';
 import { fb64D8Verdict } from './fb64-d8-verdict.mjs';
+import { d8Probe } from './d8-probe.mjs';
 
 const MASK = 0x0F0F0F0F;       // int32 mask (no bit 31): signedness-safe
 const MASK31 = 0xA5A5A5A5 | 0;  // int32 mask WITH bit 31 (1.8.0 word ops: xor / sd)
@@ -595,7 +594,8 @@ async function measureSmallK(h, fn, base, K) {
 }
 
 // One d8 run of a script in this directory: { skip } when there is no
-// pointer-compressed d8, else { counts: { <window>: scavenges }, results: the
+// pointer-compressed d8 (d8Probe, d8-probe.mjs: the one probe the runner and the
+// tests share; its skip strings are the 0b94d14 ones byte for byte), else { counts: { <window>: scavenges }, results: the
 // RESULT lines, status: the `STATUS ` lines (az-d8), tail }. `flags` go after
 // the four GC flags and before the script, so a caller passing [] spawns
 // exactly the FastBit1024 arguments; `args` (script arguments, d8's global
@@ -604,11 +604,8 @@ async function measureSmallK(h, fn, base, K) {
 // --trace-gc, so every run had it before az-d8, FastBit1024's included) stay out
 // of the tail, so its last 3 lines are script output (diagnostic only).
 function d8Lane(script, flags, args = []) {
-    const bin = process.env.FASTBIT_D8 || join(homedir(), '.jsvu', 'engines', 'v8', 'd8');
-    if (!existsSync(bin)) return { skip: 'no d8 on this host (' + bin + '; set FASTBIT_D8 or install jsvu v8)' };
-    let pc = null;
-    try { pc = JSON.parse(readFileSync(join(dirname(bin), 'v8_build_config.json'), 'utf8')).pointer_compression; } catch (e) { pc = null; }
-    if (pc !== true) return { skip: 'd8 at ' + bin + ' is not a pointer-compressed build (v8_build_config.json pointer_compression=' + pc + ')' };
+    const { bin, skip } = d8Probe();
+    if (skip !== null) return { skip };
     const path = fileURLToPath(new URL(script, import.meta.url));
     const argv = ['--expose-gc', '--trace-gc', '--min-semi-space-size=1', '--max-semi-space-size=1', ...flags, path];
     if (args.length > 0) argv.push('--', ...args);
@@ -1152,6 +1149,12 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
 // STATUS words of BOTH runs (the --no-turbo-inlining counts stay REPORTED) and
 // gives an unverified run a named fail-closed line instead of a count verdict.
 // `args` = d8-fb64.mjs script arguments (['never'] = the must-fail mode).
+// bb-g: under the fb64-d8-unoptimized control (ctx.control.fb64D8Unoptimized,
+// controls.mjs) fb64D8Lane passes ['never'] to BOTH runs, so each verdict call
+// must name its three windows unverified: 6 lines, or the control is BAD. That
+// makes a dropped or duplicated verdict call (M3b) fail the control, not only the
+// Fb64D8Verdict.test.mjs source count. The two verdict call texts below are
+// read by that count: keep them byte for byte.
 export function fb64D8Run(flags, args = []) {
     const d = d8Lane('./d8-fb64.mjs', ['--allow-natives-syntax', ...flags], args);
     if (d.skip !== undefined) return d;
@@ -1164,9 +1167,10 @@ export function fb64D8Run(flags, args = []) {
 }
 
 function fb64D8Lane(ctx, fails) {
-    const inl = fb64D8Run([]);
+    const args = ctx.control.fb64D8Unoptimized === true ? ['never'] : [];
+    const inl = fb64D8Run([], args);
     if (inl.skip !== undefined) { ctx.measures.fb64D8 = { skip: inl.skip }; return; }
-    const noinl = fb64D8Run(['--no-turbo-inlining']);
+    const noinl = fb64D8Run(['--no-turbo-inlining'], args);
     if (noinl.skip !== undefined) { ctx.measures.fb64D8 = { skip: noinl.skip }; fails.push('T6 FB64 d8: the --no-turbo-inlining run skipped after the inlined run ran (' + noinl.skip + ') -- fail closed'); return; }
     ctx.measures.fb64D8 = { inl, noinl };
     for (const line of fb64D8Verdict('inlined', inl, true)) fails.push(line);

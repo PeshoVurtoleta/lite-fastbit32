@@ -566,6 +566,23 @@ const SOAK_RETAIN_EXPECT = exclusiveExpect('T7',
         })],
     [RETAIN_FB64_LINE, T7_SIZE_LINE]);
 
+// fb64-d8-unoptimized (unit bb-g, LEDGER law 3, B24): the must-fail control of
+// the T6 FastBit64 d8 lane's TurboFan verification. ctx.control.fb64D8Unoptimized
+// makes t6-alloc fb64D8Lane pass ['never'] (d8-fb64.mjs %NeverOptimizeFunction)
+// to BOTH d8 runs, so fb64D8Verdict must name every window of both runs not
+// verified TurboFan: exactly these 6 lines, run (inlined | --no-turbo-inlining)
+// x window (read | store | mutator), and no other fail line. A dropped or
+// duplicated verdict call (M3b) leaves 3 lines -> BAD; so does a lane that passes
+// 'never' to one run only. The status words match as any hex word (PLAN-g ADDENDUM A1):
+// the 0x4001 post word was captured once per run on one host, the line prints
+// only when the verdict found the window unverified, so pinned digits would add
+// no own-reason evidence and could read BAD for host load (the B24 lesson).
+// d8: true -- with no pointer-compressed d8 the lane SKIPs, so controls-runner
+// prints a named d8 SKIP for it instead of spawning (never ok, never BAD).
+const D8_HEX = '0x[0-9a-f]{1,8}';
+const FB64_D8_UNOPT_FORMS = ['inlined', '--no-turbo-inlining'].flatMap((run) => ['read', 'store', 'mutator'].map((w) =>
+    reEsc('T6 FB64 d8: ' + run + ' lane ' + w + ' window not verified TurboFan (status pre ') + D8_HEX + reEsc(', post ') + D8_HEX + reEsc(') -- counts not gated -- fail closed')));
+
 function flipOracle(oracle) {
     // one corrupted function: popcount off by one -> every T5 count check diverges
     return { ...oracle, oCount: (v) => oracle.oCount(v) + 1 };
@@ -656,6 +673,8 @@ export const CONTROLS = {
     'fb64-u32-storage': { tiers: ['T6'], cheap: false, expect: /T6 FB64 witness: shipped E \(bit 63 only\) highest\^lowest = (?:15\.9\d\d|(?:1[6-9]|[2-9]\d|\d{3,})\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid: an int32 word passes a poisoned slot as a Smi\)(?! -- )/, apply(ctx) { ctx.control.fb64Variant = 'u32'; } },
     // B-S3: one HeapNumber per op on every FastBit64 inlined lane.
     'fb64-bop-box': { tiers: ['T6'], cheap: false, expect: FB64_BOP_BOX_EXPECT, apply(ctx) { ctx.control.fb64BopBox = true; } },
+    // bb-g: both FastBit64 d8 runs in never mode -> the 6 window-not-verified lines (FB64_D8_UNOPT_FORMS above).
+    'fb64-d8-unoptimized': { tiers: ['T6'], cheap: false, d8: true, expect: exclusiveExpect('T6', FB64_D8_UNOPT_FORMS, []), apply(ctx) { ctx.control.fb64D8Unoptimized = true; } },
     // A4: every FastBit64 poisoning pass runs WITHOUT FB64_POISON_OPTS (t6-alloc
     // fb64Poison, the one call site): the public-mirror read witness must read
     // < 15.9 B/op on verified code and name the pass.
@@ -693,6 +712,13 @@ export const CONTROLS = {
 };
 
 export const CONTROL_NAMES = Object.keys(CONTROLS);
+
+// bb-g: the controls that need a pointer-compressed d8 (d8: true). Without one
+// (d8-probe.mjs d8Probe skip !== null) controls-runner.mjs does not spawn them:
+// it prints "[control <name>] SKIP tiers=<tiers>: d8 SKIP: <reason>" and counts
+// them in its success line, never as ok (law 5). soak-lane.mjs check --controls
+// reads this list to hold a --d8 skip log to exactly those SKIP lines.
+export const D8_CONTROL_NAMES = Object.freeze(CONTROL_NAMES.filter((n) => CONTROLS[n].d8 === true));
 
 // F1 census (burst ay G1). A non-cheap control runs as a torture.mjs child with
 // grandchildren, so it must carry a RegExp expect: nonCheapNoExpect(CONTROLS)

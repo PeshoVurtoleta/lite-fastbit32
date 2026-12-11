@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import { parseSoakCycles } from './torture/harness.mjs';
+import * as C from './torture/controls.mjs';
 import { parseSeeds, parseNightlyCycles, checkTortureLog, checkControlsLog } from './nightly/soak-lane.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -570,7 +571,8 @@ for (const f of ['nightly.yml']) {
 
 // ---- ci.yml pinned by sha256 (AF-3 moved the pin, ruling Q-U9: test:perf step added) -------------
 // Re-pin ONLY with a reviewed ci.yml change.
-const CI_SHA256 = '5927cf5d7ac2968eb09f3e98b383e9ff6dfa1a32b69a5b559cf01f2955e65313'; // G3 F9: 10-pin fetch-depth comment
+// bb-g task 6: re-pinned (was 5927cf5d...) for the known-SKIP comment naming the d8 control SKIP; sha verified with shasum -a 256 on the live file.
+const CI_SHA256 = '2d0699ba7623f5d685007cbe3cf581b6e2552142fab6206ebe90e01bae3b8713';
 function checkCiPin(path, want) {
     let b;
     try { b = readFileSync(path); } catch (e) { throw new Error('ci.yml unreadable (fail closed): ' + path); }
@@ -579,4 +581,110 @@ function checkCiPin(path, want) {
 }
 test('S-1 workflow: ci.yml sha256 pin (AF-3, ruling Q-U9)', () => {
     checkCiPin(join(ROOT, '.github/workflows/ci.yml'), CI_SHA256);
+});
+
+// ---- bb-g A4: checkControlsLog d8 rules + workflow --d8 ------------------------------------------------------
+// Fixture: alpha / beta / gamma are ordinary controls, `delta` is the d8 control (opts.d8Names). Shapes follow the
+// plan DECISIONS: SKIP line `[control <n>] SKIP tiers=T6: d8 SKIP: <reason>`, success line
+// `controls ok (K d8 controls skipped: no pointer-compressed d8)`. Every expected result is from the plan, not the code.
+const D8N = ['delta'];
+const D8_REASON = 'no d8 on this host (/x/d8; set FASTBIT_D8 or install jsvu v8)';
+function d8ControlsLog(o) {
+    const L = [];
+    for (const n of NAMES) L.push(n === o.t6skip ? '[control ' + n + '] SKIP tiers=T6: V8 11.3 < 14' : '[control ' + n + '] exit=1 tiers=T0,T3 -> ok');
+    if (o.mode === 'ran') L.push('[control delta] exit=1 tiers=T6 -> ok');
+    else if (o.mode === 'skipAndOk') { L.push('[control delta] SKIP tiers=T6: d8 SKIP: ' + D8_REASON); L.push('[control delta] exit=1 tiers=T6 -> ok'); }
+    else if (o.mode === 'twoSkips') { for (let i = 0; i < 2; i++) L.push('[control delta] SKIP tiers=T6: d8 SKIP: ' + D8_REASON); }
+    else if (o.mode === 'noReason') L.push('[control delta] SKIP tiers=T6: d8 SKIP: ');
+    else if (o.mode === 'noSkip') { /* delta has no line at all */ }
+    else L.push('[control delta] SKIP tiers=T6: d8 SKIP: ' + D8_REASON);
+    L.push('[control does-not-exist] exit=2 -> ok (exit 2)');
+    L.push(o.okLine === undefined ? 'controls ok (1 d8 controls skipped: no pointer-compressed d8)' : o.okLine);
+    return L.join('\n') + '\n';
+}
+const ALL4 = [...NAMES, 'delta'];
+
+test('bb-g A4 checkControlsLog: the d8-skip fixture is clean under {d8:skip} (positive control; red on HEAD: a SKIP line is a problem)', () => {
+    assert.deepEqual(checkControlsLog(d8ControlsLog({}), ALL4, { d8: 'skip', d8Names: D8N }), []); // mutant: opts ignored (HEAD)
+});
+
+test('bb-g A4 checkControlsLog: the d8-ran fixture is clean under {d8:ran} (positive control)', () => {
+    const ok = d8ControlsLog({ mode: 'ran', okLine: 'controls ok' });
+    assert.deepEqual(checkControlsLog(ok, ALL4, { d8: 'ran', d8Names: D8N }), []); // mutant: 'ran' demands a skip
+});
+
+test('bb-g A4 checkControlsLog: the skip fixture under {d8:ran} -> >= 1 problem', () => {
+    assert.ok(nonEmpty(checkControlsLog(d8ControlsLog({}), ALL4, { d8: 'ran', d8Names: D8N }))); // mutant: a d8 SKIP accepted on a ran leg
+    assert.ok(nonEmpty(checkControlsLog(d8ControlsLog({ mode: 'ran' }), ALL4, { d8: 'ran', d8Names: D8N })), 'ok line is the skip form, not `controls ok`'); // mutant: ok-line suffix ignored on ran
+});
+
+test('bb-g A4 checkControlsLog: d8 undefined or not ran|skip -> a problem naming option d8', () => {
+    for (const d8 of [undefined, 'maybe', '', 'RAN', null]) {
+        const p = checkControlsLog(d8ControlsLog({}), ALL4, { d8, d8Names: D8N });
+        assert.ok(nonEmpty(p) && p.some((x) => /^option d8 must be "ran" or "skip"/.test(x)), String(d8) + ': ' + p.join(' | ')); // mutant: missing d8 defaults to ran or skip (fails open)
+    }
+    const p2 = checkControlsLog(d8ControlsLog({}), ALL4, { d8Names: D8N });
+    assert.ok(nonEmpty(p2) && p2.some((x) => /^option d8 must be "ran" or "skip"/.test(x)), 'opts without d8: ' + p2.join(' | '));
+    assert.ok(checkControlsLog(d8ControlsLog({}), ALL4, { d8: 'skip', d8Names: D8N, d8names: D8N }).some((x) => /^unknown option "d8names" \(did you mean "d8Names"\?\)$/.test(x))); // mutant: M18 unknown keys ignored
+    assert.ok(checkControlsLog(d8ControlsLog({}), ALL4, Object.create({ d8: 'skip', d8Names: D8N })).some((x) => /^opts must be a plain object/.test(x))); // mutant: M19 plain-object check dropped
+});
+
+test('bb-g A4 checkControlsLog: d8 rules apply only when d8Names is non-empty (legacy callers unchanged)', () => {
+    assert.deepEqual(checkControlsLog(controlsLog({}), NAMES), []);                                 // no opts
+    assert.deepEqual(checkControlsLog(controlsLog({}), NAMES, {}), []);                             // empty opts
+    assert.deepEqual(checkControlsLog(controlsLog({}), NAMES, { d8Names: [] }), []);                // empty names, no d8
+    assert.deepEqual(checkControlsLog(controlsLog({}), NAMES, { d8: 'ran', d8Names: [] }), []);     // mutant: d8 demanded without d8 names
+});
+
+test('bb-g A4 checkControlsLog {d8:skip}: each defect -> >= 1 problem', () => {
+    const chk = (log, names = ALL4, d8Names = D8N) => checkControlsLog(log, names, { d8: 'skip', d8Names });
+    assert.ok(nonEmpty(chk(d8ControlsLog({ t6skip: 'beta' }))), 'a T6 SKIP line on an ordinary control');       // mutant: any SKIP accepted under skip
+    assert.ok(nonEmpty(chk(d8ControlsLog({ okLine: 'controls ok' }))), 'plain `controls ok` hides the skip');     // mutant: plain ok accepted
+    assert.ok(nonEmpty(chk(d8ControlsLog({ okLine: 'controls ok (2 d8 controls skipped: no pointer-compressed d8)' }))), 'K=2 with one d8 name'); // mutant: K not checked
+    assert.ok(nonEmpty(chk(d8ControlsLog({ okLine: 'controls ok (0 d8 controls skipped: no pointer-compressed d8)' }))), 'K=0');
+    assert.ok(nonEmpty(chk(d8ControlsLog({ okLine: 'controls ok (1 T6 controls skipped: V8 11.3 < 14; 1 d8 controls skipped: no pointer-compressed d8)' }))), 'T6 skip form'); // mutant: T6 form tolerated
+    assert.ok(nonEmpty(chk(d8ControlsLog({ mode: 'ran' }))), 'the d8 control `-> ok` line under skip');           // mutant: ok line tolerated under skip
+    assert.ok(nonEmpty(chk(d8ControlsLog({ mode: 'skipAndOk' }))), 'a SKIP line AND an ok line');                  // mutant: 0 ok lines not required
+    assert.ok(nonEmpty(chk(d8ControlsLog({ mode: 'twoSkips' }))), 'two SKIP lines (needs exactly 1)');             // mutant: >= 1 instead of exactly 1
+    assert.ok(nonEmpty(chk(d8ControlsLog({ mode: 'noSkip' }))), 'no line for the d8 control');                     // mutant: absent line accepted
+    assert.ok(nonEmpty(chk(d8ControlsLog({ mode: 'noReason' }))), 'a d8 SKIP with an empty reason');               // mutant: reason not required
+    assert.ok(nonEmpty(chk(d8ControlsLog({}).replace('d8 SKIP: ', 'SKIP: '))), 'SKIP line without the `d8 SKIP:` name'); // mutant: any SKIP text
+    assert.ok(nonEmpty(chk(d8ControlsLog({}).replace('tiers=T6: d8', 'tiers=T7: d8'))), 'wrong tiers on the SKIP line');   // mutant: tiers unchecked
+});
+
+test('bb-g A4 CLI check --controls: no --d8 exits 1 naming d8; --d8 ran|skip pick their own rules', () => {
+    // A complete real-name log: every CONTROL_NAMES entry, so the only variable is the --d8 flag.
+    const dir = mkdtempSync(join(tmpdir(), 'soak-test-'));
+    try {
+        const names = C.CONTROL_NAMES;
+        const d8n = C.D8_CONTROL_NAMES;
+        assert.ok(Array.isArray(d8n) && d8n.includes('fb64-d8-unoptimized'), 'D8_CONTROL_NAMES lists the new control');
+        const mk = (skip) => names.map((n) => skip && d8n.includes(n)
+            ? '[control ' + n + '] SKIP tiers=T6: d8 SKIP: ' + D8_REASON
+            : '[control ' + n + '] exit=1 tiers=T0 -> ok').join('\n') + '\n[control does-not-exist] exit=2 -> ok (exit 2)\n' +
+            (skip ? 'controls ok (' + d8n.length + ' d8 controls skipped: no pointer-compressed d8)\n' : 'controls ok\n');
+        const fRan = join(dir, 'ran.log'); writeFileSync(fRan, mk(false));
+        const fSkip = join(dir, 'skip.log'); writeFileSync(fSkip, mk(true));
+        const run = (args) => ran(spawnSync(process.execPath, [LANE, 'check', ...args], { env: cleanEnv({}), encoding: 'utf8', timeout: CAP_MS }), CAP_MS);
+        const g1 = run(['--d8', 'ran', '--controls', fRan]);
+        assert.equal(g1.status, 0, 'positive control ran: ' + g1.stderr);
+        const g2 = run(['--d8', 'skip', '--controls', fSkip]);
+        assert.equal(g2.status, 0, 'positive control skip: ' + g2.stderr);
+        const bad = run(['--controls', fRan]);
+        assert.equal(bad.status, 1, 'no --d8 must exit 1');           // mutant: no --d8 defaults to ran (or skip)
+        assert.match(bad.stderr, /--controls needs --d8 ran\|skip/);                                // mutant: exits 1 for another reason
+        assert.equal(run(['--controls', fSkip]).status, 1);
+        assert.equal(run(['--d8', 'skip', '--controls', fRan]).status, 1, 'ran log under skip');
+        assert.equal(run(['--d8', 'ran', '--controls', fSkip]).status, 1, 'skip log under ran');
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('bb-g A4 workflow: the soak-nightly `--controls` check line carries --d8 "$MATRIX_D8" (and only the --controls line of that step)', () => {
+    const t = noComments(wfText());
+    const lines = t.split('\n').filter((l) => /soak-lane\.mjs check/.test(l) && /--controls\b/.test(l) && !/--soak-controls/.test(l));
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.ok(/--d8 "\$MATRIX_D8"/.test(lines[0]), lines[0]); // mutant: --d8 dropped from the workflow line
+    assert.ok(!/--d8/.test(t.split('\n').filter((l) => /--soak-controls/.test(l)).join('\n')), '--soak-controls stays without --d8 (no d8 control in it)');
 });
