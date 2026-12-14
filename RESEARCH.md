@@ -2002,3 +2002,40 @@ inherits). Full option text: PROPOSAL section 6; rulings: PROPOSAL section 7.
 `findClearRun(k)` / `maxRun` stay the 14.2 CANDIDATE (LEDGER D1): no consumer is named. `shl` / `shr` stay
 consumer-gated with LEDGER A1. PEXT / PDEP, `prevCombination`, round-robin acquire and stateless word functions
 stay out (ROADMAP 2026-11-12 triage).
+
+---
+
+## 24. Knuth TAOCP 4A intake (2026-12-14) -- the one-word run kernel stands; recipes and test oracles only
+
+Source: Knuth, The Art of Computer Programming, Volume 4A (Combinatorial Algorithms, Part 1), section 7.1.3 "Bitwise
+tricks and techniques" and its answers, read by the lite-fastbit32 main session from the
+maintainer's PDF. Read: pages 134-169, 186-197 (exercises) and 587-600 (answers); NOT read: pages 170-185, and
+7.1.4 (BDDs) / 7.2 on. Ideas only, restated; nothing is copied. Nothing here is a PROPOSAL and no source file changed.
+Formula checks (2026-12-14, Node v26.8.2, 1 run, correctness only; `.handoff/research/knuth-7.1.3/`): the run cascade for
+k = 1..32 (4,000 words each), formulas 84 and 85 over random masks, and both sums for every n <= 200,000 agree with naive
+oracles, 0 mismatches. Reachability and the tri-state masks were not run.
+
+- **`findClearRun(k)`, one word: the 14.2 kernel is the practical one.** Page 155 marks every place a run of r 1-bits
+  starts. Knuth's constant-step method costs 20 operations; he notes the easy way takes 2 * ceil(lg r) + 2, so the
+  clever one pays only for r > 512. A FastBit32 word has r <= 32. The easy way has the cost of the 14.2 doubling
+  cascade (a shift and an AND per step, at most 5 steps).
+  - Input to rung R1 of `clear-run-l3` (its INTAKE names this section as a primary reference): this source offers no
+    kernel with fewer steps for k <= 32. The INTAKE is unchanged, the burst still runs its own rungs, and LEDGER D1
+    still needs a consumer.
+  - Not answered: a run that crosses words in FastBit1024. The book treats x as one long word; a shift across words
+    then needs a carry from the neighbour word, which is the open part of 14.2.
+- **Already here, in equivalent forms:** the rightmost-bit family (36)-(42), Gosper's hack without a division (exercises
+  20 and 22 = `nextCombination`), and the descending submask step (exercise 79 = `nextSubset`).
+- **Recipes the book adds (docs at most, no consumer, LEDGER law 11):**
+  - Ascending submasks: `x = (x - m) & m` from 0 visits every submask of m once, smallest first as uint32, and returns
+    to 0 after m (formula 84). `nextSubset` walks the other way.
+  - Pattern with wildcards: `x = ((x - (a + b)) & a) + b`, where a marks the free bits and b the fixed 1-bits
+    (a & b = 0), visits every word that matches the pattern (formula 85).
+  - Reachability on at most 32 nodes (64 with FastBit64): one mask per node for its successors, then take the lowest
+    bit of `reached & ~done` until none is left (Algorithm R, page 159). Dependency order, dirty propagation.
+  - Tri-state flags (no / unset / yes) as two masks, AND / OR bit by bit (page 163).
+- **Two aggregate test oracles that need no per-bit loop:** the sum of ctz(i) for i = 1..n is n - popcount(n) (formula
+  61), and the sum of popcount(i) for i < n has a closed form in the bit positions of n (exercise 42). They could
+  cross-check `lowest` and `count` beside the naive oracles. Not done.
+- **Not for this package:** compress / expand masks (exercises 70-71; PEXT / PDEP stay consumer-gated), bit reversal and
+  swaps (LEDGER A1), and the table, multiply and Brodal methods for the top or bottom bit (`Math.clz32` is there).

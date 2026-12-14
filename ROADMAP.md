@@ -413,6 +413,14 @@ S0 --> S1 --(release 1.2.1)--> S2 --> S3 + S4 --(1.3.0)--> S4b --(1.4.0)--> S5 -
     `Atomics`).
   Rejected: `FastBit32768` (SC-4 / SC-5 boundary: lite-o1 `BitSet`) and a
   `rank`-indexed sparse table class (an S8 GUIDE recipe at most).
+- **Knuth TAOCP 4A intake (2026-12-14, RESEARCH 24).** Nothing scheduled.
+  - `findClearRun(k)`: the book confirms the one-word kernel for k <= 32 (its
+    faster method pays only above 512 bits). Still needs a named consumer; the
+    run that crosses words in FastBit1024 is still not designed.
+  - Docs candidates, no consumer: ascending submasks, wildcard patterns,
+    reachability on <= 32 / 64 nodes, tri-state flags as two masks.
+  - Test candidate (test-only): two closed-form sums as extra oracles for
+    `lowest` and `count`.
 - **FastBit1024 gaps vs FastBitSet.js (2026-10-22, RESEARCH 15.1).** First
   candidate: G1 save / restore (`serialize` + a restore that rebuilds `_active` /
   `_full` / the count and fails closed above capacity, plus `copy` / `equals`).
