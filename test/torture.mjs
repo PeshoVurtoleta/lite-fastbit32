@@ -203,6 +203,13 @@ if (controlName) {
             console.error('control "' + controlName + '" left ' + tierName + ' GREEN (decorative gate)');
         }
     }
+    // the T3 SAB numbers of a control that ran T3: without them a GREEN fb64-sab-flip
+    // log could not say what dwell it had read
+    const sab = ctx.measures.fb64Sab;
+    if (sab) {
+        console.error(fb64SabMeasureLine(sab));
+        if (sab.dwell !== undefined) console.error(fb64SabDwellLine(sab));
+    }
     h.stopScavengeWatch();
     await exitFlushed(anyFailed ? 1 : 0);
 }

@@ -8,16 +8,19 @@
 // The hold (A17): workerData.hold = H, an integer 0..4096; any other value
 // (missing, fractional, out of range, not a number) runs with the default H = 64
 // -- the writer still runs, the main thread's dwell witness gates what it saw.
-// - H = 0: the old (B.B1b) back-to-back pair `a[2] = -1; a[2] = 0xFF;`. The
-//   invalid word is visible for about one store commit, so the reader's hit rate
-//   is a property of the host's cache timing (hosted ubuntu: 5e-8..2e-3 per
-//   control call). Kept only for the fb64-sab-flip control, which must FAIL the
-//   dwell gate.
+// - H = 0: stores only the valid 0x000000FF, never the invalid word, so the main
+//   thread samples 0 invalid reads and 0 mixed bursts on any host, whatever tier
+//   this loop runs in. Only the fb64-sab-flip control uses it; it must FAIL the
+//   dwell gate. (The old B.B1b writer flipped both values back to back with no
+//   hold. An unoptimized loop can pass that gate (shown locally). The control
+//   also came out GREEN on 3 of 280 hosted ubuntu legs, cause not shown:
+//   t3-adversarial.mjs.)
 // - H > 0: each value is HELD for H spin iterations of local arithmetic (no
 //   shared-memory traffic) after its store, so either value is visible for a
 //   comparable share of the time on any host.
-// ROUND = 4096 pairs when H = 0, 64 when H > 0 (a held pair is ~2H spins longer,
-// so the main thread still sees rounds >= 10 when the row stops in chunk 1).
+// ROUND = 4096 pairs when H = 0 (a pair is then that one store), 64 when H > 0 (a
+// held pair is ~2H spins longer, so the main thread still sees rounds >= 10 when
+// the row stops in chunk 1).
 // Control: ctl[0] 0 = pause (Atomics.wait), 1 = run, 2 = exit; ctl[1] = 1 once
 // started; ctl[2] counts finished rounds; ctl[3] is the main thread's sleep slot
 // (never written here); ctl[4] receives the spin sink after every round and at
@@ -38,7 +41,7 @@ for (;;) {
     const cmd = Atomics.load(ctl, 0);
     if (cmd === 2) break;
     if (cmd !== 1) { Atomics.wait(ctl, 0, cmd); continue; }
-    if (H === 0) { a[2] = -1; a[2] = 0xFF; }
+    if (H === 0) a[2] = 0xFF;
     else {
         a[2] = -1; for (let i = 0; i < H; i++) sink = (sink * 31 + i) | 0;
         a[2] = 0xFF; for (let i = 0; i < H; i++) sink = (sink * 31 + i) | 0;

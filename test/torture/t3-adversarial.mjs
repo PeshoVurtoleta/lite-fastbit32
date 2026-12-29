@@ -594,7 +594,8 @@ function fb1024SabRow(ctx, F) {
 // 42624558856). No cap or floor fixes that: by the 60-expected-hits rule below (P(INCONCLUSIVE on correct
 // code) <= 1e-9, nominal), r = 5e-8 needs 60 / 5e-8 ~ 1.2e9 control calls. The writer now HOLDS each value
 // for FB64_SAB_HOLD = 64 spin iterations of local arithmetic (no shared traffic); ctx.control.fb64SabHold
-// overrides it (0 = the old writer: the fb64-sab-flip control; a set value that is not an integer in
+// overrides it (0 = a writer that stores only 0xFF, never -1: the fb64-sab-flip control, dwell 0 and mixed 0
+// by construction, no race, so it always runs all 1024 chunks; a set value that is not an integer in
 // 0..4096 THROWS in sabWriter64, the writer's own range, and the row's catch makes it a FAIL). The writer
 // is a per-process singleton, so the hold is fixed when it is first created.
 // DWELL WITNESS (SPEC-fastbit64 A18, fail closed): after the writer warm-up and before the chunks, the row
@@ -604,7 +605,10 @@ function fb1024SabRow(ctx, F) {
 // reads >= FB64_SAB_DWELL_MIN = 20,000 (10%) AND mixed bursts >= FB64_SAB_DWELL_MIXED = 1 of 20 (A24, superseding
 // A22's 4), else "FB64 SAB coverage: writer dwell -- ... -- fail closed". One contiguous window cannot tell a
 // flipping writer from a preempted one; the mixed count can: a writer frozen at either value reads mixed 0 and
-// still FAILs at >= 1, and the old back-to-back writer fails the 10% floor. REPORTED hosted record (51 legs:
+// still FAILs at >= 1. The 10% floor does NOT always catch the old back-to-back writer: as the former
+// fb64-sab-flip control it passed this gate (control GREEN) on 3 of 280 hosted ubuntu and 0 of 206 macOS legs
+// (2026-11-13..12-28). Two things guard against its return: this gate, red on every other of those legs, and
+// the default-hold pins in test/FastBit64SabSkip.test.mjs. REPORTED hosted record (51 legs:
 // 24 macOS, 27 ubuntu; CI 42760677836, 42766543771, 42852157810 (2 legs ran), 42861181198, soak-nightly
 // 43010282719, CI 43154836495; 2026-11-10..12): mixed ubuntu 19-20, macOS 4-20, dwell 60,639-121,486. Two
 // macOS legs on correct code hit the earlier bars: CI 42861181198 macOS node 22 read 9/20 (seed
@@ -620,7 +624,14 @@ function fb1024SabRow(ctx, F) {
 // 9 runs): the reread control with H = 64 failed open 3.8e-3..5.7e-3 per control call idle and
 // 9.0e-4..3.2e-3 with 12-24 busy threads; r_min = 9.0e-4 per control call (the worst). Dwell (3 runs
 // each): H = 64 44-49%, the old writer 0.2-0.5%. The hosted rate with the held writer is PENDING (the
-// next hosted push).
+// next hosted push). The old writer again, by compile tier (P3, REPORTED: 2026-12-29, same Mac, node 26.8.2,
+// load1 3.67, PRELIMINARY, 10 processes per arm; -1 reads of 200,000): default flags 1,224..9,789 (18-20
+// bursts mixed); --no-maglev --no-turbofan 20,340..35,419; --no-sparkplug --no-maglev --no-turbofan
+// 24,145..34,831 (both: 10 / 10 processes over the floor, 20 / 20 bursts mixed). End to end (P4, REPORTED:
+// same day, Mac and node, load1 18.44, PRELIMINARY, 20 whole fb64-sab-flip runs of the old writer per arm):
+// default flags 0 / 20 GREEN (dwell 595..2,763); --no-maglev --no-turbofan 11 / 20 GREEN, the other 9 read
+// 4..176. So an old writer that is not optimized yet CAN pass both bars without needing preemption. That the three
+// hosted greens took this way is not shown: their dwell was never printed.
 // - one shipped fail-open = FAIL (FB64 SAB: <n> fail-open(s) by the shipped class);
 // - chunks repeat until the control has failed open FB64_SAB_FLOOR = 20 times (miss probability
 //   2^-20 ~ 9.5e-7, nominal: hits come in bursts) and STOP there;
@@ -629,7 +640,8 @@ function fb1024SabRow(ctx, F) {
 //   FB64_SAB_CHUNKS = 20,000 * 1024 = 20,480,000 control calls (expected hits at r_min:
 //   20.48e6 * 9.0e-4 ~ 18,400, nominal). REPORTED (2026-11-07, M4 Pro, node 26.8.2, load1 6.84-7.14,
 //   2 full-cap runs with the old writer; evidence/fb64-B1b/{coder/t3-targeted.log,review/mutants-cap.log}):
-//   the full cap (paid only by a run that ends INCONCLUSIVE) took 4.4-4.6 s. Control below the floor at
+//   the full cap (paid only by a run that ends INCONCLUSIVE: the fb64-sab-blind and fb64-sab-flip controls
+//   pay it every time) took 4.4-4.6 s. Control below the floor at
 //   the cap = "INCONCLUSIVE ... fail closed" = FAIL;
 // - the writer must finish >= FB64_SAB_ROUNDS = 10 rounds during the row, else FAIL.
 // X-10 (SPEC A1): the race needs truly parallel cores; with os.availableParallelism() < 3 the row is a
@@ -651,7 +663,8 @@ let SAB64 = null;
 
 // The singleton writer: the hold is read from ctx.control.fb64SabHold or FB64_SAB_HOLD on the FIRST
 // call of the process and fixed from then on. A set fb64SabHold outside the writer's range (an integer
-// 0..4096) throws on every call, before any state is created. ctl[4] receives the writer's spin sink.
+// 0..4096) throws on every call, before any state is created. Only a set fb64SabHold can give hold 0 (the
+// 0xFF-only writer). ctl[4] receives the writer's spin sink.
 function sabWriter64(ctx) {
     const h = ctx.control.fb64SabHold;
     if (h !== undefined && !(Number.isInteger(h) && h >= 0 && h <= 4096)) throw new RangeError('FB64 SAB: ctx.control.fb64SabHold must be an integer 0..4096, got ' + String(h));

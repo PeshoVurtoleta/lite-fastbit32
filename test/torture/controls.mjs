@@ -703,12 +703,15 @@ export const CONTROLS = {
     // shipped fail-open line may appear.
     'fb64-sab-reread': { tiers: ['T3'], cheap: false, expect: /T3: FB64 SAB: \d+ fail-open\(s\) by the shipped class/, apply(ctx) { ctx.control.fb64Variant = 'reread'; } },
     'fb64-sab-blind': { tiers: ['T3'], cheap: false, expect: /^(?![\s\S]*FB64 SAB: \d+ fail-open)[\s\S]*T3: FB64 SAB coverage: INCONCLUSIVE -- the faithful control failed open 0 times in 1024 chunk\(s\) of 20000 calls \(need >= 20; \d+ accepted\): the race was not shown hit -- fail closed/, apply(ctx) { ctx.control.fb64SabControl = 'faithful'; } },
-    // A17: fb64-sab-flip = the old (B.B1b) back-to-back writer (ctx.control.fb64SabHold = 0: `a[2] = -1;
-    // a[2] = 0xFF;` with no hold). The invalid high word is visible for about one store commit, so the dwell
-    // witness sees far below 10% of its sampled reads at -1 and the row must FAIL the dwell gate on EVERY
-    // host (whatever the control rate does; A18: on the 10% floor, any mixed count); no shipped fail-open
-    // line may appear.
-    'fb64-sab-flip': { tiers: ['T3'], cheap: false, expect: /^(?![\s\S]*FB64 SAB: \d+ fail-open)[\s\S]*T3: FB64 SAB coverage: writer dwell -- \d+ of 200000 sampled reads saw the invalid high word, \d+ of 20 bursts saw both values \(need >= 20000 and >= 1\) -- fail closed/, apply(ctx) { ctx.control.fb64SabHold = 0; } }
+    // A17, re-cut in bc: fb64-sab-flip = a writer that never stores the invalid word (ctx.control.fb64SabHold
+    // = 0: 0xFF only), so the dwell witness reads exactly 0 of 200000 and 0 of 20 on every host and the row
+    // must FAIL the dwell gate. With no race the reread control never fails open: like fb64-sab-blind the row
+    // runs to its 1024-chunk cap, every control call is accepted and the INCONCLUSIVE line must appear too; no
+    // shipped fail-open line may. Other T3 rows are not excluded. The old back-to-back writer (both values, no
+    // hold) was no control: it passed the gate on 3 of 280 hosted ubuntu legs (0 of 206 macOS; 2026-11-13..
+    // 12-28). A non-zero dwell is no longer exercised here: the shipped row's own gate and the pins in
+    // test/FastBit64SabSkip.test.mjs guard it.
+    'fb64-sab-flip': { tiers: ['T3'], cheap: false, expect: /^(?![\s\S]*FB64 SAB: \d+ fail-open)(?=[\s\S]*T3: FB64 SAB coverage: INCONCLUSIVE -- the reread control failed open 0 times in 1024 chunk\(s\) of 20000 calls \(need >= 20; 20480000 accepted\))[\s\S]*T3: FB64 SAB coverage: writer dwell -- 0 of 200000 sampled reads saw the invalid high word, 0 of 20 bursts saw both values \(need >= 20000 and >= 1\) -- fail closed/, apply(ctx) { ctx.control.fb64SabHold = 0; } }
 };
 
 export const CONTROL_NAMES = Object.keys(CONTROLS);

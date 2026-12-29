@@ -20,6 +20,7 @@ import { tmpdir } from 'node:os';
 import * as C from './torture/controls.mjs';
 import { LANE_NAMES, LANE_SIGNED } from './torture/harness.mjs';
 import { parseNightlyCycles } from './nightly/soak-lane.mjs';
+import { childDiag } from './fixtures/child-diag.mjs';
 
 // Captured FAIL blocks (line 0 = "FAIL <tier>", then the two-space-indented fail lines).
 const FIX = {
@@ -384,13 +385,13 @@ describe('A2 controls-runner cap', () => {
         const r = capped([...TORTURE_FLAGS, RUNNER, 'soak-stash'], childEnv({ FASTBIT_CONTROL_CAP_MS: '2000' }), 120000);
         const wall = Date.now() - t0;
         assert.match(r.stderr, /\[control soak-stash\] timed out after 2000 ms -> BAD/);
-        assert.strictEqual(r.status, 1, 'want exit 1, got ' + r.status + '; stderr: ' + r.stderr.slice(-600));
+        assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
         assert.ok(wall < 15000, 'wall ' + wall + ' ms (want < 15000)');
     });
     for (const bad of ['abc', '0', '', '1e3', '-5', '1234567890']) {
         it('FASTBIT_CONTROL_CAP_MS=' + JSON.stringify(bad) + ' -> exit 2 with a named message', { skip: OLD_V8, timeout: 70000 }, () => {
             const r = capped([...TORTURE_FLAGS, RUNNER, 'soak-stash'], childEnv({ FASTBIT_CONTROL_CAP_MS: bad }), 60000);
-            assert.strictEqual(r.status, 2, 'want exit 2, got ' + r.status + '; stderr: ' + r.stderr.slice(-400));
+            assert.strictEqual(r.status, 2, 'want exit 2; ' + childDiag(r));
             assert.match(r.stderr, /FASTBIT_CONTROL_CAP_MS/);
         });
     }
@@ -430,7 +431,7 @@ describe('A3 crashed grandchild', () => {
             const mark = join(dir, 'mark');
             const env = childEnv({ NODE_OPTIONS: '--require ' + FIXTURE, FASTBIT_CRASH_SCRIPT: 't6-fb64-noinline.mjs', FASTBIT_CRASH_MARK: mark });
             const r = capped([...TORTURE_FLAGS, RUNNER, 'bop-box'], env, RUNNER_CAP_MS);
-            assert.match(r.stderr, /\[control bop-box\] exit=1 tiers=T6 -> BAD/, 'stderr tail: ' + r.stderr.slice(-800));
+            assert.match(r.stderr, /\[control bop-box\] exit=1 tiers=T6 -> BAD/, childDiag(r));
             assert.strictEqual(r.status, 1);
             assert.strictEqual(existsSync(mark), true, 'the crash fixture never fired');
             const pids = readFileSync(mark, 'utf8').trim().split('\n');
@@ -452,7 +453,7 @@ const capsRun = (args, env) => capped([...TORTURE_FLAGS, RUNNER, '--caps', ...ar
 describe('az C3 controls-runner --caps', () => {
     it('TORTURE_SOAK_CYCLES=16384 soak-stash soak-retain bop-box -> exactly 3 lines, exit 0', { skip: OLD_V8, timeout: 40000 }, () => {
         const r = capsRun(['soak-stash', 'soak-retain', 'bop-box'], capsEnv({ TORTURE_SOAK_CYCLES: '16384' }));
-        assert.strictEqual(r.status, 0, 'stderr: ' + r.stderr.slice(-400));
+        assert.strictEqual(r.status, 0, childDiag(r));
         assert.deepStrictEqual(r.stderr.split('\n').filter((l) => l !== ''), [
             '[control soak-stash] cap 960000 ms',    // 16 x 60000
             '[control soak-retain] cap 960000 ms',
@@ -461,31 +462,93 @@ describe('az C3 controls-runner --caps', () => {
     });
     it('TORTURE_SOAK_CYCLES unset soak-stash -> 600000 (4 default segments x 60000 < floor)', { skip: OLD_V8, timeout: 40000 }, () => {
         const r = capsRun(['soak-stash'], capsEnv({}, ['TORTURE_SOAK_CYCLES']));
-        assert.strictEqual(r.status, 0, 'stderr: ' + r.stderr.slice(-400));
+        assert.strictEqual(r.status, 0, childDiag(r));
         assert.deepStrictEqual(r.stderr.split('\n').filter((l) => l !== ''), ['[control soak-stash] cap 600000 ms']);
     });
     for (const ov of ['2000', '1200000']) {
         it('FASTBIT_CONTROL_CAP_MS=' + ov + ' replaces the computed cap (R3, lower and raise)', { skip: OLD_V8, timeout: 40000 }, () => {
             const r = capsRun(['soak-stash'], capsEnv({ TORTURE_SOAK_CYCLES: '16384', FASTBIT_CONTROL_CAP_MS: ov }));
-            assert.strictEqual(r.status, 0, 'stderr: ' + r.stderr.slice(-400));
+            assert.strictEqual(r.status, 0, childDiag(r));
             assert.deepStrictEqual(r.stderr.split('\n').filter((l) => l !== ''), ['[control soak-stash] cap ' + ov + ' ms']);
         });
     }
     it('--caps nope -> exit 2 naming the control', { skip: OLD_V8, timeout: 40000 }, () => {
         const r = capsRun(['nope'], capsEnv({}));
-        assert.strictEqual(r.status, 2, 'stderr: ' + r.stderr.slice(-400));
+        assert.strictEqual(r.status, 2, childDiag(r));
         assert.match(r.stderr, /unknown control "nope"/);
     });
     it('no names -> one line per CONTROL_NAMES entry in order, exit 0, wall < 10 s (nothing spawns)', { skip: OLD_V8, timeout: 40000 }, () => {
         const t0 = Date.now();
         const r = capsRun([], capsEnv({}, ['TORTURE_SOAK_CYCLES']));
         const wall = Date.now() - t0;
-        assert.strictEqual(r.status, 0, 'stderr: ' + r.stderr.slice(-400));
+        assert.strictEqual(r.status, 0, childDiag(r));
         const lines = r.stderr.split('\n').filter((l) => l !== '');
         const names = Object.keys(CONTROLS);
         assert.ok(names.length >= 5);
         assert.strictEqual(lines.length, names.length);
         names.forEach((n, i) => assert.match(lines[i], new RegExp('^\\[control ' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\] cap \\d+ ms$')));
         assert.ok(wall < 10000, 'wall ' + wall + ' ms (want < 10000)');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// bc U1 (PLAN-bc task 6): fb64-sab-flip. The new writer at hold 0 never stores the invalid word, so the
+// row reads dwell 0 / mixed 0 and the reread control stays at 0 up to the 1024-chunk cap. Expected lines
+// are written from the plan.
+// ---------------------------------------------------------------------------
+const SAB_INC = '  T3: FB64 SAB coverage: INCONCLUSIVE -- the reread control failed open 0 times in 1024 chunk(s) of 20000 calls (need >= 20; 20480000 accepted): the race was not shown hit -- fail closed';
+const sabDwell = (neg, mixed) => '  T3: FB64 SAB coverage: writer dwell -- ' + neg + ' of 200000 sampled reads saw the invalid high word, ' + mixed + ' of 20 bursts saw both values (need >= 20000 and >= 1) -- fail closed';
+const flipBlock = (...lines) => ['FAIL T3', ...lines].join('\n') + '\n';
+const FLIP_OK = flipBlock(sabDwell(0, 0), SAB_INC);
+// the f252867 expect, embedded so the old block has a must-accept side
+const FLIP_F252867 = /^(?![\s\S]*FB64 SAB: \d+ fail-open)[\s\S]*T3: FB64 SAB coverage: writer dwell -- \d+ of 200000 sampled reads saw the invalid high word, \d+ of 20 bursts saw both values \(need >= 20000 and >= 1\) -- fail closed/;
+// cut from a TORTURE_CONTROL=fb64-sab-flip TORTURE_FAST=1 run of the f252867 build (burst bc, TASK 0)
+const FLIP_OLD = flipBlock('  T3: FB64 SAB coverage: writer dwell -- 1341 of 200000 sampled reads saw the invalid high word, 18 of 20 bursts saw both values (need >= 20000 and >= 1) -- fail closed');
+
+describe('bc fb64-sab-flip expect', () => {
+    const flip = () => expectOf('fb64-sab-flip');
+    it('accepts the 0 / 0 block with the INCONCLUSIVE line, also with another T3 row beside it (regression pin)', () => {
+        assert.ok(hit(flip(), FLIP_OK));
+        assert.ok(hit(flip(), flipBlock(sabDwell(0, 0), SAB_INC, '  T3: some other row')), 'the expect must stay non-exclusive');
+    });
+    it('rejects the f252867 old-writer block, which the f252867 expect accepts', () => {
+        assert.ok(hit(FLIP_F252867, FLIP_OLD), 'the captured old block is not an old-expect match');
+        assert.ok(!hit(flip(), FLIP_OLD), 'accepted the old writer');
+    });
+    it('rejects dwell 1 of 200000, mixed 1 of 20, and a missing INCONCLUSIVE line', () => {
+        assert.ok(!hit(flip(), flipBlock(sabDwell(1, 0), SAB_INC)), 'accepted 1 of 200000');
+        assert.ok(!hit(flip(), flipBlock(sabDwell(0, 1), SAB_INC)), 'accepted 1 of 20');
+        assert.ok(!hit(flip(), flipBlock(sabDwell(0, 0))), 'accepted without the INCONCLUSIVE line');
+    });
+    it('rejects a shipped fail-open line and a GREEN-only stderr (regression pin)', () => {
+        assert.ok(!hit(flip(), FLIP_OK + '  T3: FB64 SAB: 3 fail-open(s) by the shipped class (x)\n'));
+        assert.ok(!hit(flip(), 'control "fb64-sab-flip" left T3 GREEN (decorative gate)\n'));
+    });
+});
+
+// ---------------------------------------------------------------------------
+// bc U2 (PLAN-bc task 7): a runner BAD text is shown whole. The text is built as controls-runner.mjs
+// builds it, from the captured stderr (one foreign line first, then the 28 rows).
+// ---------------------------------------------------------------------------
+describe('bc childDiag shows the whole stderr', () => {
+    it('the foreign line is in childDiag(r) and is cut off by a 600-character tail', () => {
+        const child = readFileSync(join(HERE, 'fixtures', 'controls-bad-stderr.txt'), 'utf8');
+        const rows = C.failBlockLines(child);
+        assert.strictEqual(rows.length, 29, '1 foreign line + 28 rows');
+        const foreign = rows[0];
+        assert.ok(foreign.startsWith('  T6 FB64 d8: '), foreign);
+        const text = '[control bop-box] exit=1 tiers=T6 -> BAD\n  stderr tail: ' + child.split('\n').slice(-6).join(' | ') + '\n' +
+            rows.map((l) => '  fail: ' + l).join('\n') + '\n';
+        const d = childDiag({ status: 1, signal: null, stderr: text });
+        assert.ok(d.includes(foreign), 'childDiag lost the foreign line');
+        assert.ok(d.includes(text), 'childDiag does not carry the complete stderr');
+        assert.match(d, /^status=1 signal=null; /);
+        assert.ok(!text.slice(-600).includes(foreign), 'the fixture no longer shows the cut');
+    });
+    it('T6Floor and ControlsExpect never print a stderr tail slice', () => {
+        const needle = 'stderr.slice' + '(-';
+        for (const f of ['T6Floor.test.mjs', 'ControlsExpect.test.mjs']) {
+            assert.strictEqual(readFileSync(join(HERE, f), 'utf8').split(needle).length - 1, 0, f);
+        }
     });
 });

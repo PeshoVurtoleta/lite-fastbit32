@@ -13,6 +13,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { t6Floor } from './torture/harness.mjs';
+import { childDiag } from './fixtures/child-diag.mjs';
 
 const ENTRY = join(dirname(fileURLToPath(import.meta.url)), 'torture.mjs');
 const TORTURE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
@@ -81,9 +82,9 @@ describe('T6 control on this V8 (child torture.mjs, TORTURE_CONTROL=bop-box)', (
         const r = runControl('bop-box');
         assertNotTimedOut(r, TORTURE_CAP_MS);
         assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
-        assert.strictEqual(r.status, 1, 'want exit 1, got ' + r.status + ' signal=' + r.signal + '; stderr: ' + r.stderr.slice(-600));
+        assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
         assert.match(r.stderr, /targets T6, which is skipped here: T6 SKIP/);
-        assert.ok(r.stderr.includes('this V8 is ' + V8_VERSION), 'reason lacks this V8 version: ' + r.stderr.slice(-600));
+        assert.ok(r.stderr.includes('this V8 is ' + V8_VERSION), 'reason lacks this V8 version; ' + childDiag(r));
         assert.doesNotMatch(r.stderr, /FAIL T6/);
         assert.strictEqual(r.stdout, '');
     });
@@ -97,14 +98,14 @@ describe('controls-runner bop-box on this V8 (child controls-runner.mjs)', () =>
         const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, 'bop-box'], { env: childEnv(), encoding: 'utf8', timeout: RUNNER_CAP_MS });
         assertNotTimedOut(r, RUNNER_CAP_MS);
         assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
-        assert.strictEqual(r.status, 0, 'want exit 0, got ' + r.status + ' signal=' + r.signal + '; stderr: ' + r.stderr.slice(-600));
+        assert.strictEqual(r.status, 0, 'want exit 0; ' + childDiag(r));
         if (V8_MAJOR >= 14) {
             assert.strictEqual(r.stdout, 'controls ok\n');
             assert.match(r.stderr, /\[control bop-box\] exit=1 tiers=T6 -> ok/);
             assert.doesNotMatch(r.stderr, /SKIP/);
         } else {
             assert.strictEqual(r.stdout, 'controls ok (1 T6 controls skipped: V8 ' + V8_VERSION + ' < 14)\n');
-            assert.ok(r.stderr.includes('[control bop-box] SKIP tiers=T6: T6 SKIP: '), 'no named SKIP line; stderr: ' + r.stderr.slice(-600));
+            assert.ok(r.stderr.includes('[control bop-box] SKIP tiers=T6: T6 SKIP: '), 'no named SKIP line; ' + childDiag(r));
         }
     });
 });

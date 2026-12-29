@@ -298,7 +298,10 @@ export function warmShared(FB) {
 // unoptimized callee reads exactly 16.000 B/op (.handoff/evidence/t6-fix/
 // repro.log). So measureBop FORCES optimization synchronously
 // (%OptimizeFunctionOnNextCall compiles on the next call, on this thread, so
-// host load cannot delay it) and VERIFIES it before and after every window.
+// host load cannot delay it) and VERIFIES it before and after every window. The
+// compile queues are drained first: a concurrent Maglev job that was started
+// before measureBop prepared the function could finish after the mark and replace
+// the pending TurboFan request.
 // The natives are compiled lazily through `new Function` so this module still
 // PARSES without --allow-natives-syntax (plain `node --test` files import it);
 // without the flag measureBop fails closed with a "needs" reason.
@@ -394,8 +397,18 @@ function natives() {
         } catch (e) {
             maglev = null;
         }
+        // The compile-queue drain for measureBop, also in its own try: without it
+        // drain stays null, and optimizationUnavailable / measureBop fail closed
+        // naming this native, not --allow-natives-syntax.
+        let drain = null;
+        try {
+            drain = new Function('%FinalizeOptimization();');
+            drain();
+        } catch (e) {
+            drain = null;
+        }
         NATIVES = {
-            prep, opt, never, raw, maglev,
+            prep, opt, never, raw, maglev, drain,
             shift, tfWord, interpWord,
             // normalized (V8 14 layout) word; the raw word stays in STATUS_RAW[0]
             status: (f) => {
@@ -421,6 +434,11 @@ function layoutUnknownReason(N) {
         ' (forced-TurboFan probe raw 0x' + N.tfWord.toString(16) + ', interpreted probe raw 0x' + N.interpWord.toString(16) +
         '; neither the V8 14 nor the V8 11.3-13.6 layout fits), so TurboFan cannot be verified -- failing closed' +
         ' (if --no-opt / --jitless / --max-opt is set, remove it)';
+}
+
+function drainMissingReason() {
+    return '%FinalizeOptimization is unavailable on V8 ' + process.versions.v8 +
+        ': a finished Maglev job could replace a pending TurboFan request -- failing closed';
 }
 
 // describeOptStatus for the word the LAST N.status call returned, plus the raw
@@ -451,6 +469,7 @@ export function optimizationUnavailable() {
     const N = natives();
     if (N === false) return '--allow-natives-syntax is not set: T6 must force and verify TurboFan optimization of every measured op (needs --allow-natives-syntax).';
     if (N.shift === null) return 'T6 cannot run: ' + layoutUnknownReason(N) + '.';
+    if (N.drain === null) return 'T6 cannot run: ' + drainMissingReason() + '.';
     const probe = new Function('x', 'return (x + 1) | 0; // t6 natives probe');
     N.prep(probe);
     probe(1); probe(2);
@@ -570,12 +589,20 @@ export async function measureBop(opFn, baselineFn, opts) {
     const N = natives();
     if (N === false) return fail('needs --allow-natives-syntax (' + NATIVES_REMEDY + ')');
     if (N.shift === null) return fail(layoutUnknownReason(N));
+    if (N.drain === null) return fail(drainMissingReason());
     if (o0.withhold === true) N.never(opFn);
     if (o0.withhold === 'callee') N.never(callees[0]);
     N.prep(opFn);
     N.prep(baselineFn);
     for (let i = 0; i < callees.length; i++) N.prep(callees[i]);
     for (let i = 0; i < WARM; i++) { baselineFn(i); opFn(i); }
+    // A concurrent Maglev job started BEFORE this function prepared the callee (the
+    // poison pass warms setWords, never prepares it) can finish after the marks below
+    // and replace the pending TurboFan request. A callee the op never calls then stays
+    // Maglev (status 0x19) and the lane fails closed on correct code. The same fail text
+    // was seen on 2 hosted macOS legs (CI 48414868062, soak 51933990041): 2 of 194 macOS
+    // and 0 of 355 ubuntu T6 runs. So wait for every job and install it here, before the first mark.
+    N.drain();
     N.opt(opFn);
     N.opt(baselineFn);
     for (let i = 0; i < callees.length; i++) N.opt(callees[i]);

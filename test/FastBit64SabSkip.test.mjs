@@ -1,16 +1,22 @@
 // test/FastBit64SabSkip.test.mjs -- B.B1b, SPEC-fastbit64 X-10 / A1: the T3 FastBit64 SAB race row
 // gates on hosts with os.availableParallelism() >= 3; with fewer cores it prints a named SKIP line that
-// states the count. DETERMINISTIC: no race runs here (only the SKIP path, the pure skip rule and the
-// MEASURE line format, cross-checked against the soak-lane checker).
+// states the count. DETERMINISTIC: the SKIP path, the pure skip rule and the MEASURE line format (cross-
+// checked against the soak-lane checker), plus (burst bc) the hold-0 writer run as a real worker and one
+// fb1024-img-notail control child whose stderr must show the SAB MEASURE lines. No timing assertion.
 
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { availableParallelism } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import assert from 'node:assert/strict';
 
 import { fb64SabSkip, fb64SabMeasureLine, fb64SabRow } from './torture/t3-adversarial.mjs';
 import { FB64_SAB_HOLD, FB64_SAB_DWELL_K, FB64_SAB_DWELL_BURST, FB64_SAB_DWELL_N, FB64_SAB_DWELL_MIN, FB64_SAB_DWELL_MIXED, fb64SabDwellFail, fb64SabDwellLine, fb64SabDwellSample } from './torture/t3-adversarial.mjs';
 import { buildBaseCtx } from './torture/context.mjs';
 import { checkTortureLog, TIER_NAMES, FAITHFUL_NAMES } from './nightly/soak-lane.mjs';
+import { childDiag } from './fixtures/child-diag.mjs';
 
 const SKIP2 = 'MEASURE FastBit64 T3 SAB row SKIP: availableParallelism 2 < 3';
 
@@ -167,5 +173,78 @@ test('A19 H8 a set-but-invalid fb64SabHold rejects with RangeError (no worker is
         ctx.control.fb64SabHold = v;
         const fails = [];
         await assert.rejects(fb64SabRow(ctx, (m) => fails.push(m), 3), RangeError, String(v)); // mutant: invalid hold silently falls back to the default 64 / is coerced
+    }
+});
+
+// ---- bc U1 (PLAN-bc task 5): the hold-0 writer and the control-mode MEASURE lines ----
+test('bc U1 the real hold-0 writer never stores the invalid high word (old writer: neg > 0)', async () => {
+    const data = new SharedArrayBuffer(12);
+    const ctlBuf = new SharedArrayBuffer(20);
+    const src = new Int32Array(data);
+    src[0] = 0x46420800 | 40; src[1] = 0x1234; src[2] = 0xFF;
+    const ctl = new Int32Array(ctlBuf);
+    const w = new Worker(new URL('./torture/sab-writer64.mjs', import.meta.url), { workerData: { data, ctl: ctlBuf, hold: 0 } });
+    let err = null;
+    w.on('error', (e) => { err = e; });
+    try {
+        Atomics.store(ctl, 0, 1);
+        Atomics.notify(ctl, 0);
+        const until = Date.now() + 20000;    // hang guard only
+        while (!(Atomics.load(ctl, 1) === 1 && Atomics.load(ctl, 2) >= 2)) {
+            if (err !== null) throw err;
+            if (Date.now() > until) assert.fail('writer did not finish 2 rounds in 20000 ms: started=' + Atomics.load(ctl, 1) + ' rounds=' + Atomics.load(ctl, 2));
+            await new Promise((res) => setTimeout(res, 2));
+        }
+        const before = Atomics.load(ctl, 2);
+        const r = fb64SabDwellSample(src, ctl);
+        assert.ok(Atomics.load(ctl, 2) > before, 'the writer was not running during the sample');
+        assert.deepEqual(r, { neg: 0, reads: 200000, mixed: 0, bursts: 20 });
+    } finally {
+        Atomics.store(ctl, 0, 2);
+        Atomics.notify(ctl, 0);
+        await w.terminate();
+    }
+});
+
+// source text with line comments dropped (no pinned line has '//' inside a string)
+const code = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8').split('\n').map((l) => l.replace(/\/\/.*$/, '')).join('\n');
+
+test('bc U1 sab-writer64 stores -1 only in the held branch', () => {
+    assert.equal(code('./torture/sab-writer64.mjs').split('a[2] = -1').length - 1, 1);
+});
+
+test('bc U1 the default hold stays 64 and no context sets one (regression pin: guards the old writer)', () => {
+    assert.match(code('./torture/sab-writer64.mjs'), /hold <= 4096 \? hold : 64;/);
+    assert.ok(code('./torture/t3-adversarial.mjs').includes('const hold = h === undefined ? FB64_SAB_HOLD : h;'));
+    assert.equal(buildBaseCtx(1).control.fb64SabHold, undefined);
+});
+
+const V8_MAJOR = Number(process.versions.v8.split('.')[0]);
+const OLD_NODE = V8_MAJOR < 11 ? 'V8 ' + process.versions.v8 + ' < 11 (Node 18 leg): torture needs Node 20+' : false;
+
+test('bc U1 a control child prints the SAB MEASURE lines last, unindented, inside the 6-line stderr tail', { skip: OLD_NODE, timeout: 130000 }, () => {
+    const env = { ...process.env, TORTURE_CONTROL: 'fb1024-img-notail', TORTURE_FAST: '1' };
+    delete env.NODE_OPTIONS;
+    delete env.TORTURE_SEED;
+    const r = spawnSync(process.execPath, ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4',
+        fileURLToPath(new URL('./torture.mjs', import.meta.url))], { env, encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 });
+    if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after 120000 ms');
+    assert.equal(r.error, undefined, 'spawn error: ' + (r.error && r.error.message));
+    assert.equal(r.status, 1, childDiag(r));
+    const lines = r.stderr.split('\n');
+    const at = (prefix) => lines.map((l, i) => (l.trimStart().startsWith(prefix) ? i : -1)).filter((i) => i >= 0);
+    const rows = at('MEASURE FastBit64 T3 SAB row ');
+    const dwell = at('MEASURE FastBit64 T3 SAB writer dwell=');
+    const skipped = availableParallelism() < 3;
+    assert.equal(rows.length, 1, childDiag(r));
+    assert.equal(dwell.length, skipped ? 0 : 1, childDiag(r));
+    assert.match(lines[rows[0]], skipped ? /^MEASURE FastBit64 T3 SAB row SKIP: availableParallelism \d+ < 3$/ : /^MEASURE FastBit64 T3 SAB row shipped fail-open=0 control\(reread\) /);
+    if (!skipped) assert.match(lines[dwell[0]], /^MEASURE FastBit64 T3 SAB writer dwell=\d+\/200000 mixed=\d+\/20 /);
+    let lastIndented = -1;
+    lines.forEach((l, i) => { if (/^\s+\S/.test(l)) lastIndented = i; });
+    assert.ok(lastIndented >= 0, childDiag(r));
+    for (const i of rows.concat(dwell)) {
+        assert.ok(i > lastIndented, 'MEASURE line ' + i + ' is not after the last indented line ' + lastIndented);
+        assert.ok(i >= lines.length - 6, 'MEASURE line ' + i + ' is outside the 6-line tail of ' + lines.length);
     }
 });
