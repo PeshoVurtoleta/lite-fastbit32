@@ -17,6 +17,9 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { decodeStatusLayout, normalizeStatus } from './torture/harness.mjs';
+import { childReason } from './witness/child-cap.mjs';
+
+const CHILD_CAP_MS = 60000;
 
 describe('decodeStatusLayout (pure)', () => {
     it('V8 11.3-13.6 pair -> 1 ([S] 0x51 / 0x81, [C] 0x51)', () => {
@@ -90,9 +93,10 @@ describe('live layout detection (child, --allow-natives-syntax)', () => {
             const r = spawnSync(process.execPath, ['--allow-natives-syntax', '--input-type=module', '-e', CHILD], {
                 env,
                 encoding: 'utf8',
-                timeout: 60000
+                timeout: CHILD_CAP_MS
             });
-            assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
+            const why = childReason(r, CHILD_CAP_MS);
+            assert.strictEqual(why, '', 'child ' + why + '; stderr: ' + String(r.stderr).slice(0, 600));
             const line = r.stdout.trim().split('\n').pop();
             let out;
             try { out = JSON.parse(line); } catch (e) {
@@ -115,8 +119,9 @@ const PINS = ['--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4
 function runChild(flags, code) {
     const env = { ...process.env };
     delete env.NODE_OPTIONS;
-    const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: 60000 });
-    assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
+    const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: CHILD_CAP_MS });
+    const why = childReason(r, CHILD_CAP_MS);
+    assert.strictEqual(why, '', 'child ' + why + '; stderr: ' + String(r.stderr).slice(0, 600));
     const line = r.stdout.trim().split('\n').pop();
     let out;
     try { out = JSON.parse(line); } catch (e) {

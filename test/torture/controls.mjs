@@ -13,7 +13,7 @@ import { LANE_NAMES, LANE_SIGNED, parseSoakCycles } from './harness.mjs';
 // slowest T6 wall), rounded up to a whole minute:
 //   4 x 44 s (soak-stash)                                   = 176000 ms
 //   FB64 + FB32 noinline children 2 x 180000 (t6-alloc FB64_NOINLINE_TIMEOUT_MS)
-//   + d8Lane 3 x 60000 (fb1024D8Lane once, fb64D8Run twice) = 540000 ms
+//   + d8Lane 3 x 60000 (fb1024D8Run once, fb64D8Run twice)  = 540000 ms
 //   + 24 s (slowest T6 control wall)                        = 564000 ms
 //   max(176000, 564000) = 564000 -> 600000 ms.
 // Walls: one capture per control, ba479b1, node v26.8.2, Apple M4, load1 2.85,
@@ -582,6 +582,16 @@ const SOAK_RETAIN_EXPECT = exclusiveExpect('T7',
 const D8_HEX = '0x[0-9a-f]{1,8}';
 const FB64_D8_UNOPT_FORMS = ['inlined', '--no-turbo-inlining'].flatMap((run) => ['read', 'store', 'mutator'].map((w) =>
     reEsc('T6 FB64 d8: ' + run + ' lane ' + w + ' window not verified TurboFan (status pre ') + D8_HEX + reEsc(', post ') + D8_HEX + reEsc(') -- counts not gated -- fail closed')));
+// fb1024-d8-unoptimized (az-d8-2, PLAN-azd82 task 5): the same must-fail control for
+// the FastBit1024 loadFrom d8 lane. ctx.control.fb1024D8Unoptimized makes t6-alloc
+// fb1024D8Row pass ['never'] (d8-loadfrom.mjs %NeverOptimizeFunction on the window
+// function AND FastBit1024.prototype.loadFrom), so fb1024D8Verdict must name both:
+// exactly these 2 lines and no other fail line. A never mode that misses the
+// method leaves 1 line -> BAD. One that misses only the window function still
+// prints both (without a forced compile `loads` is not TurboFan at MARK begin), so
+// only the source pin in test/Fb1024D8.test.mjs sees it. Hex words unpinned, as above.
+const FB1024_D8_UNOPT_FORMS = ['window', 'method'].map((w) =>
+    reEsc('T6 FB1024 img: d8 lane loadFrom ' + w + ' not verified TurboFan (status pre ') + D8_HEX + reEsc(', post ') + D8_HEX + reEsc(') -- counts not gated -- fail closed'));
 
 function flipOracle(oracle) {
     // one corrupted function: popcount off by one -> every T5 count check diverges
@@ -675,6 +685,8 @@ export const CONTROLS = {
     'fb64-bop-box': { tiers: ['T6'], cheap: false, expect: FB64_BOP_BOX_EXPECT, apply(ctx) { ctx.control.fb64BopBox = true; } },
     // bb-g: both FastBit64 d8 runs in never mode -> the 6 window-not-verified lines (FB64_D8_UNOPT_FORMS above).
     'fb64-d8-unoptimized': { tiers: ['T6'], cheap: false, d8: true, expect: exclusiveExpect('T6', FB64_D8_UNOPT_FORMS, []), apply(ctx) { ctx.control.fb64D8Unoptimized = true; } },
+    // az-d8-2: the FastBit1024 loadFrom d8 run in never mode -> the window and method lines (FB1024_D8_UNOPT_FORMS above).
+    'fb1024-d8-unoptimized': { tiers: ['T6'], cheap: false, d8: true, expect: exclusiveExpect('T6', FB1024_D8_UNOPT_FORMS, []), apply(ctx) { ctx.control.fb1024D8Unoptimized = true; } },
     // A4: every FastBit64 poisoning pass runs WITHOUT FB64_POISON_OPTS (t6-alloc
     // fb64Poison, the one call site): the public-mirror read witness must read
     // < 15.9 B/op on verified code and name the pass.

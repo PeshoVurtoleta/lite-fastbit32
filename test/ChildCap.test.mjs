@@ -1,9 +1,9 @@
 // test/ChildCap.test.mjs -- ay G2 B3 (PLAN-G2 TASK 7, ASSERTIONS 1, 2-pure, 4 + tightCap + CLI).
 // Written from the plan's TASK 1 / TASK 2 API, not from child-cap.mjs.
 //
-// NOT HERE (next burst, with t6-alloc / t7-soak / d8 = PLAN-G2 tasks 5-6):
-//   ASSERTION 2 lane rows (FB32 noinline, FB64 noinline, T7 frame-pin each give exactly
-//   1 line 'child timed out after 1500 ms (killed by SIGTERM) -- fail closed') and
+// NOT HERE: the lane rows are in test/GrandchildTimeout.test.mjs. ASSERTION 2 (FB32 noinline,
+//   FB64 noinline, T7 frame-pin each give exactly 1 line
+//   'child timed out after 1500 ms (killed by SIGTERM) -- fail closed') and
 //   ASSERTION 3 (fake d8: timed out / exit 3 / EACCES).
 //
 // Rules kept: every dead-pid check uses the RECORDED pid (kill(pid,0) -> ESRCH), never ps;

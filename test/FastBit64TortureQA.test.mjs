@@ -65,10 +65,11 @@ test('R16 fb64SabRow names no dwell constant (every dwell count comes from the s
     }
 });
 
-test('A17 (3) + WO G2: CONTROL_NAMES is 57: the 44 of 1.6.1, eleven FastBit64 controls (fb64-sab-flip, fb64-noinline-invert-u32, fb64-d8-unoptimized among them), t7-frame-pin and fb32-noinline-invert-u32', () => {
-    // bb-g: red on HEAD (no fb64-d8-unoptimized, count 56)
-    assert.equal(CONTROL_NAMES.length, 57);
-    assert.equal(new Set(CONTROL_NAMES).size, 57, 'duplicate control name');
+test('A17 (3) + WO G2: CONTROL_NAMES is 58: the 44 of 1.6.1, fb1024-d8-unoptimized, eleven FastBit64 controls (fb64-sab-flip, fb64-noinline-invert-u32, fb64-d8-unoptimized among them), t7-frame-pin and fb32-noinline-invert-u32', () => {
+    // bb-g: red on HEAD (no fb64-d8-unoptimized, count 56); az-d8-2: red on the unit-ba tree (count 57)
+    assert.equal(CONTROL_NAMES.length, 58);
+    assert.equal(new Set(CONTROL_NAMES).size, 58, 'duplicate control name');
+    assert.ok(CONTROL_NAMES.includes('fb1024-d8-unoptimized'), 'fb1024-d8-unoptimized registered');
     assert.ok(CONTROL_NAMES.includes('t7-frame-pin'), 't7-frame-pin registered');
     assert.ok(CONTROL_NAMES.includes('fb32-noinline-invert-u32'), 'fb32-noinline-invert-u32 registered');
     const fb64 = CONTROL_NAMES.filter((n) => n.startsWith('fb64-')).sort();

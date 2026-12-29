@@ -240,6 +240,7 @@ test('live d8: never-mode inlined run -> exactly 3 window-not-verified lines (re
     const { fb64D8Run } = await import('./torture/t6-alloc.mjs');
     const r = fb64D8Run([], ['never']);
     assert.equal(r.skip, undefined, String(r.skip));
+    assert.equal(r.fail, undefined, String(r.fail));
     const got = fb64D8Verdict('inlined', r, true);
     const win = got.filter((l) => /lane (read|store|mutator) window not verified TurboFan/.test(l));
     assert.equal(win.length, 3, got.join('\n'));
@@ -251,6 +252,7 @@ test('live d8: --max-opt=2 -> exactly 1 layout line per run (inlined and --no-tu
     for (const [name, flags, gated] of [['inlined', ['--max-opt=2'], true], [INL, [INL, '--max-opt=2'], false]]) {
         const r = fb64D8Run(flags);
         assert.equal(r.skip, undefined, String(r.skip));
+        assert.equal(r.fail, undefined, String(r.fail));
         const got = fb64D8Verdict(name, r, gated);
         const lay = got.filter((l) => l.includes('lane %GetOptimizationStatus layout unknown'));
         assert.equal(lay.length, 1, name + ': ' + got.join('\n'));

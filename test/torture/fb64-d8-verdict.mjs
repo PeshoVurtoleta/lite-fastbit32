@@ -28,6 +28,8 @@
 // The isCount line (a missing / non-count window count) is ALWAYS kept, after
 // the lines above. `x` = fb64D8Run's result: { read, store, mutator, box,
 // result, tail, status } where `status` is the array of raw `STATUS ` lines.
+// d8Statuses(lines, keys) is the same parser for any key set, and verifiedTf(word)
+// the tier check on a normalized word: fb1024-d8-verdict.mjs shares both.
 import { decodeStatusLayout, normalizeStatus, OPT_TURBOFAN, OPT_DEOPT_MARKED } from './harness.mjs';
 
 const FB64_D8_STATUS_KEYS = ['read-pre', 'read-post', 'store-pre', 'store-post', 'mutator-pre', 'mutator-post', 'probe-tf', 'probe-interp'];
@@ -37,23 +39,27 @@ const STATUS_RE = /^STATUS (\S+) (\d+)$/;
 const isCount = (n) => Number.isInteger(n) && n >= 0;
 const hex = (v) => '0x' + (v >>> 0).toString(16);
 
-export function fb64D8Statuses(lines) {
-    if (!Array.isArray(lines) || lines.length !== FB64_D8_STATUS_KEYS.length) return null;
+export function d8Statuses(lines, keys) {
+    if (!Array.isArray(lines) || lines.length !== keys.length) return null;
     const out = {};
     for (const line of lines) {
         const m = typeof line === 'string' ? STATUS_RE.exec(line) : null;
         if (m === null) return null;
         const key = m[1];
-        if (!FB64_D8_STATUS_KEYS.includes(key) || Object.prototype.hasOwnProperty.call(out, key)) return null;
+        if (!keys.includes(key) || Object.prototype.hasOwnProperty.call(out, key)) return null;
         const v = Number(m[2]);
         if (!Number.isInteger(v) || v > 0x7FFFFFFF) return null;
         out[key] = v;
     }
-    for (const key of FB64_D8_STATUS_KEYS) if (!Object.prototype.hasOwnProperty.call(out, key)) return null;
+    for (const key of keys) if (!Object.prototype.hasOwnProperty.call(out, key)) return null;
     return out;
 }
 
-const verifiedTf = (s) => (s & OPT_TURBOFAN) !== 0 && (s & OPT_DEOPT_MARKED) === 0;
+export function fb64D8Statuses(lines) {
+    return d8Statuses(lines, FB64_D8_STATUS_KEYS);
+}
+
+export const verifiedTf = (s) => (s & OPT_TURBOFAN) !== 0 && (s & OPT_DEOPT_MARKED) === 0;
 
 export function fb64D8Verdict(run, x, gated) {
     const fails = [];

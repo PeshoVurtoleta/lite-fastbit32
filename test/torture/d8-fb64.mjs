@@ -109,6 +109,10 @@ function arm(f, warm) {
     if (NEVER) { %NeverOptimizeFunction(f); f(warm); return; }
     %PrepareFunctionForOptimization(f);
     f(warm);
+    // bc-2: drain the concurrent compile jobs before the mark, so none can finish
+    // after it and replace the pending TurboFan request (LEDGER B26). Defensive:
+    // no such job was observed here (V8 starts none once a function is prepared).
+    %FinalizeOptimization();
     %OptimizeFunctionOnNextCall(f);
     f(0);
 }

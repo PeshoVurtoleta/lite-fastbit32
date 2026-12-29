@@ -30,6 +30,7 @@ import {
     createOwnerCascadeOrphanKernel
 } from '@zakkster/lite-leak';
 import { soakCycles } from './harness.mjs';
+import { childReason, tightCap } from '../witness/child-cap.mjs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -177,24 +178,32 @@ function describeSurvivors(kctx) {
 // by torture.mjs after T7 in the normal run only (never in control mode); each
 // returned string is a T7 fail line. `target` = the t7-soak.mjs the child runs
 // (default: this file; a revert check passes another copy). Fails closed on a
-// spawn error, a non-zero exit, a missing RESULT, a missing flag, a segment count
-// other than 4, any live > 0, or any fail line of the child's run().
+// malformed FASTBIT_TEST_CAP_MS (caught here, no child: torture.mjs has no catch
+// around this call), a child that hit its cap, a spawn error, a non-zero exit, a
+// missing RESULT, a missing flag, a segment count other than 4, any live > 0, or
+// any fail line of the child's run().
 export const FRAME_PIN_FLAGS = ['--jitless'];
 const LANE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4', ...FRAME_PIN_FLAGS];
-const LANE_TIMEOUT_MS = 300000; // generous: the clean child takes a few seconds on an idle host
+// The child's default cap; FASTBIT_TEST_CAP_MS can only shorten it (tightCap).
+// Generous: the clean child takes a few seconds on an idle host.
+const LANE_TIMEOUT_MS = 300000;
 export function framePinLane(ctx, target = fileURLToPath(import.meta.url)) {
     const fails = [];
     const F = (m) => fails.push('T7 frame-pin lane: ' + m);
+    let capMs;
+    try { capMs = tightCap(LANE_TIMEOUT_MS); } catch (e) { F('child not started: ' + e.message + ' -- fail closed'); return fails; }
     const script = fileURLToPath(new URL('./t7-frame-pin-lane.mjs', import.meta.url));
     const env = { ...process.env };
     delete env.TORTURE_SOAK_CYCLES;
     delete env.TORTURE_CONTROL;
     const t0 = Date.now();
-    const r = spawnSync(process.execPath, [...LANE_FLAGS, script, target], { env, encoding: 'utf8', timeout: LANE_TIMEOUT_MS, maxBuffer: 1 << 24 });
+    const r = spawnSync(process.execPath, [...LANE_FLAGS, script, target], { env, encoding: 'utf8', timeout: capMs, maxBuffer: 1 << 24 });
     const wallMs = Date.now() - t0;
     const m = { flags: false, segLive: null, fails: null, wallMs };
     ctx.measures.t7FramePinLane = m;
-    if (r.error) { F('child spawn error ' + (r.error.code || '') + ' ' + r.error.message + ' (timeout ' + LANE_TIMEOUT_MS + ' ms, signal ' + r.signal + ') -- fail closed'); return fails; }
+    const why = childReason(r, capMs);
+    if (why.startsWith('timed out')) { F('child ' + why + ' -- fail closed'); return fails; }
+    if (r.error) { F('child spawn error ' + (r.error.code || '') + ' ' + r.error.message + ' (timeout ' + capMs + ' ms, signal ' + r.signal + ') -- fail closed'); return fails; }
     if (r.status !== 0) F('child exit ' + r.status + ' signal ' + r.signal + ' (stderr tail: ' + String(r.stderr || '').split('\n').slice(-4).join(' | ') + ') -- fail closed');
     const line = String(r.stdout || '').split('\n').find((l) => l.startsWith('RESULT '));
     let res = null;

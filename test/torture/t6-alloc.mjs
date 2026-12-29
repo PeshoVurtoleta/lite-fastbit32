@@ -52,7 +52,9 @@ import { fileURLToPath } from 'node:url';
 import { fb64Variant, LIB_PATH, KEXPORT_KERNELS } from './fb64-variants.mjs';
 import { FB64_LANES, fb64Fixture, fb64LaneCallees, fb64FixtureMoved } from './fb64-lanes.mjs';
 import { fb64D8Verdict } from './fb64-d8-verdict.mjs';
+import { fb1024D8Verdict } from './fb1024-d8-verdict.mjs';
 import { d8Probe } from './d8-probe.mjs';
+import { childReason, tightCap } from '../witness/child-cap.mjs';
 
 const MASK = 0x0F0F0F0F;       // int32 mask (no bit 31): signedness-safe
 const MASK31 = 0xA5A5A5A5 | 0;  // int32 mask WITH bit 31 (1.8.0 word ops: xor / sd)
@@ -565,7 +567,10 @@ export async function run(ctx) {
 // >= 100 B/op, else the lane is blind. d8 lane: test/torture/d8-loadfrom.mjs
 // on a pointer-compressed d8 (`FASTBIT_D8` or ~/.jsvu/engines/v8/d8),
 // scavenges counted between MARK lines: loadFrom <= 2 per 1e6 loads, the
-// box control >= 2; no d8 (or not pointer-compressed) prints SKIP, never PASS.
+// box control >= 2, gated only when the window and loadFrom were TurboFan
+// before and after it (fb1024-d8-verdict.mjs); no d8 (or not pointer-compressed)
+// prints SKIP, never PASS; a d8 that ran but failed (d8Lane { fail }) is one
+// FAIL line, no counts.
 const IMG_WORDS = new Int32Array([-1, 0x40000000, -0x80000000, 0x7FFFFFFF, 0x55555555, -0x55555556, 0x40000001, 0]);
 const IMG_HOLD = [null, null, null, null];   // small-K results escape here
 const SMALL_K = 512;
@@ -595,22 +600,30 @@ async function measureSmallK(h, fn, base, K) {
 
 // One d8 run of a script in this directory: { skip } when there is no
 // pointer-compressed d8 (d8Probe, d8-probe.mjs: the one probe the runner and the
-// tests share; its skip strings are the 0b94d14 ones byte for byte), else { counts: { <window>: scavenges }, results: the
-// RESULT lines, status: the `STATUS ` lines (az-d8), tail }. `flags` go after
-// the four GC flags and before the script, so a caller passing [] spawns
-// exactly the FastBit1024 arguments; `args` (script arguments, d8's global
+// tests share; its skip strings are the 0b94d14 ones byte for byte); { fail: reason }
+// when d8 hit the cap, did not start, was killed or exited non-zero (its partial
+// counts are dropped); else { counts: { <window>: scavenges }, results: the
+// RESULT lines, status: the `STATUS ` lines (az-d8), tail }. The cap is 60000 ms;
+// FASTBIT_TEST_CAP_MS can only shorten it (tightCap). maxBuffer is 64 MiB: at the
+// 1 MiB default a run with very many Scavenge lines would end as a spawn error
+// instead of a verdict. `flags` go after the four GC flags and before the script
+// (both lanes pass --allow-natives-syntax); `args` (script arguments, d8's global
 // `arguments`) follow the script after `--`, only when non-empty. STATUS lines
 // and d8's "V8 is running with developer-only features ..." banner (printed for
 // --trace-gc, so every run had it before az-d8, FastBit1024's included) stay out
 // of the tail, so its last 3 lines are script output (diagnostic only).
-function d8Lane(script, flags, args = []) {
+export function d8Lane(script, flags, args = []) {
     const { bin, skip } = d8Probe();
     if (skip !== null) return { skip };
+    const capMs = tightCap(60000);
     const path = fileURLToPath(new URL(script, import.meta.url));
     const argv = ['--expose-gc', '--trace-gc', '--min-semi-space-size=1', '--max-semi-space-size=1', ...flags, path];
     if (args.length > 0) argv.push('--', ...args);
-    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: 60000 });
+    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: capMs, maxBuffer: 1 << 26 });
     const out = (r.stdout || '') + (r.stderr || '');
+    const tail = out.split('\n').filter((l) => l && !l.includes('Scavenge') && !l.startsWith('STATUS ') && !l.startsWith('V8 is running with developer-only features')).slice(-3).join(' | ');
+    const why = childReason(r, capMs);
+    if (why !== '' || r.status !== 0) return { fail: 'd8 ' + (why || 'exited ' + r.status) + ': ' + (tail || '(empty tail)') };
     const counts = {};
     const results = [];
     const status = [];
@@ -623,19 +636,34 @@ function d8Lane(script, flags, args = []) {
         if (line.startsWith('RESULT ')) results.push(line);
         if (line.startsWith('STATUS ')) status.push(line);
     }
-    return { counts, results, status, tail: out.split('\n').filter((l) => l && !l.includes('Scavenge') && !l.startsWith('STATUS ') && !l.startsWith('V8 is running with developer-only features')).slice(-3).join(' | ') };
+    return { counts, results, status, tail };
 }
 
-// The FastBit1024 loadFrom lane (d8-loadfrom.mjs): { skip } or { loads, box, result, tail }.
-function fb1024D8Lane() {
-    const d = d8Lane('./d8-loadfrom.mjs', []);
-    if (d.skip !== undefined) return d;
+// The FastBit1024 loadFrom lane (d8-loadfrom.mjs): { skip }, { fail } or { loads, box, result, tail,
+// status }. `args` = script arguments (['never'] = the must-fail mode).
+export function fb1024D8Run(flags = [], args = []) {
+    const d = d8Lane('./d8-loadfrom.mjs', ['--allow-natives-syntax', ...flags], args);
+    if (d.skip !== undefined || d.fail !== undefined) return d;
     let result = null;
     for (const line of d.results) {
         const rm = /^RESULT size=(\d+) want=(\d+)/.exec(line);
         if (rm) result = rm[1] === rm[2];
     }
-    return { loads: d.counts.loadFrom, box: d.counts.box, result, tail: d.tail };
+    return { loads: d.counts.loadFrom, box: d.counts.box, result, tail: d.tail, status: d.status };
+}
+
+// Gates that lane. On { fail }: one FAIL line and measures.fb1024ImgD8 stays unset
+// (torture.mjs prints a count row for any record that is not a skip). Else
+// fb1024D8Verdict gates the STATUS words, then the counts. Under the
+// fb1024-d8-unoptimized control (ctx.control.fb1024D8Unoptimized, controls.mjs)
+// the run is in never mode: the window line and the method line must both fire.
+export function fb1024D8Row(ctx, fails) {
+    const d = fb1024D8Run([], ctx.control.fb1024D8Unoptimized === true ? ['never'] : []);
+    if (d.fail !== undefined) { fails.push('T6 FB1024 img: d8 lane ' + d.fail + ' -- fail closed'); return; }
+    ctx.measures.fb1024ImgD8 = d;
+    if (d.skip === undefined) {
+        for (const line of fb1024D8Verdict(d)) fails.push(line);
+    }
 }
 
 async function fb1024ImageLanes(ctx, fails, baseline, bopBox, bop) {
@@ -723,11 +751,7 @@ async function fb1024ImageLanes(ctx, fails, baseline, bopBox, bop) {
     ctx.measures.fb1024ImgAlloc = alloc;
 
     // d8 pointer-compressed lane
-    const d = fb1024D8Lane();
-    ctx.measures.fb1024ImgD8 = d;
-    if (d.skip === undefined) {
-        if (d.result !== true || !(d.loads <= 2) || !(d.box >= 2)) fails.push('T6 FB1024 img: d8 lane loadFrom scavenges=' + d.loads + ' (expected <= 2 per 1e6), box control=' + d.box + ' (expected >= 2), result=' + d.result + ' -- ' + d.tail);
-    }
+    fb1024D8Row(ctx, fails);
 }
 
 // ---- B-S3 / B-S5 (1.7.0) FastBit64 lanes -----------------------------------
@@ -970,8 +994,8 @@ async function fb64Lanes(ctx, fails, baseline, bop, bopOpts) {
 // t6-fb64-noinline.mjs runs the SAME FB64_LANES table on the kexport variant
 // (its private kernels exported and verified TurboFan as callees) in a child
 // spawned with the torture flags + --no-turbo-inlining, and prints one
-// `RESULT <json>` line. Gated here: the child ran (no spawn error, exit 0,
-// within FB64_NOINLINE_TIMEOUT_MS), exactly one parsable RESULT, the flag in
+// `RESULT <json>` line. Gated here: the child ran (within its cap, no spawn
+// error, exit 0), exactly one parsable RESULT, the flag in
 // the child's own execArgv, variant kexport built with its 4 kernels all
 // TurboFan, every lane verified-optimized (status 'optimized'), every
 // non-control lane < 0.1 B/op with >= 3 valid windows, the u32 control lane
@@ -986,24 +1010,29 @@ async function fb64Lanes(ctx, fails, baseline, bop, bopOpts) {
 // ctx.control.fb64NoinlineVariant (default 'kexport') is the child's
 // FB64_VARIANT; the child must report back exactly that variant.
 const FB64_NOINLINE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
-const FB64_NOINLINE_TIMEOUT_MS = 180000;   // generous: the child takes ~5 s on an idle host
+// The default cap of the FB64 and FB32 noinline children; FASTBIT_TEST_CAP_MS can
+// only shorten it (tightCap). Generous: a child takes ~5 s on an idle host.
+const FB64_NOINLINE_TIMEOUT_MS = 180000;
 const num = (x) => (typeof x === 'number' ? x : NaN);
 
-function fb64NoinlineLane(ctx, fails) {
+export function fb64NoinlineLane(ctx, fails) {
     const F = (m) => fails.push('T6 FB64 noinline: ' + m);
     const script = fileURLToPath(new URL('./t6-fb64-noinline.mjs', import.meta.url));
     const flags = ctx.control.fb64NoinlineFlagDrop === true ? FB64_NOINLINE_FLAGS : [...FB64_NOINLINE_FLAGS, '--no-turbo-inlining'];
     const variant = ctx.control.fb64NoinlineVariant ?? 'kexport';
+    const capMs = tightCap(FB64_NOINLINE_TIMEOUT_MS);
     const t0 = Date.now();
     const r = spawnSync(process.execPath, [...flags, script], {
         env: { ...process.env, FB64_VARIANT: variant },
         encoding: 'utf8',
-        timeout: FB64_NOINLINE_TIMEOUT_MS,
+        timeout: capMs,
         maxBuffer: 1 << 24
     });
     const wallMs = Date.now() - t0;
     const tail = () => ((r.stderr || '') + (r.stdout || '')).split('\n').filter((l) => l && !l.startsWith('RESULT ')).slice(-3).join(' | ');
-    if (r.error) { F('child spawn error ' + (r.error.code || '') + ' ' + r.error.message + ' (timeout ' + FB64_NOINLINE_TIMEOUT_MS + ' ms, signal ' + r.signal + ') -- fail closed'); return; }
+    const why = childReason(r, capMs);
+    if (why.startsWith('timed out')) { F('child ' + why + ' -- fail closed'); return; }
+    if (r.error) { F('child spawn error ' + (r.error.code || '') + ' ' + r.error.message + ' (timeout ' + capMs + ' ms, signal ' + r.signal + ') -- fail closed'); return; }
     if (r.status !== 0) { F('child exited ' + r.status + (r.signal ? ' (signal ' + r.signal + ')' : '') + ' -- fail closed: ' + tail()); return; }
     const lines = (r.stdout || '').split('\n').filter((l) => l.startsWith('RESULT '));
     if (lines.length !== 1) { F('child printed ' + lines.length + ' RESULT line(s) (want exactly 1) -- fail closed: ' + tail()); return; }
@@ -1042,8 +1071,8 @@ function fb64NoinlineLane(ctx, fails) {
 // t6-fb32-noinline.mjs, spawned with FB64_NOINLINE_FLAGS + --no-turbo-inlining
 // and argv[2] = target (default LIB_PATH; a scratch driver passes a frozen copy
 // for the must-fail run), measures FB32_NOINLINE_LANES and prints one
-// `RESULT <json>` line. Gated here: the child ran (no spawn error, exit 0,
-// within FB64_NOINLINE_TIMEOUT_MS), exactly one parsable RESULT, the flag in
+// `RESULT <json>` line. Gated here: the child ran (within its cap, no spawn
+// error, exit 0), exactly one parsable RESULT, the flag in
 // the child's own execArgv, res.target === target, both semi-space pins 4,
 // lane names == FB32_NOINLINE_LANES in order, every lane verified-optimized
 // (status 'optimized') with EVERY callee in its table row carrying the
@@ -1079,16 +1108,19 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
     const env = { ...process.env };
     delete env.FB32_VARIANT;                       // the parent's control decides, never the inherited env
     if (variant !== null) env.FB32_VARIANT = variant;
+    const capMs = tightCap(FB64_NOINLINE_TIMEOUT_MS);
     const t0 = Date.now();
     const r = spawnSync(process.execPath, [...flags, script, target], {
         env,
         encoding: 'utf8',
-        timeout: FB64_NOINLINE_TIMEOUT_MS,
+        timeout: capMs,
         maxBuffer: 1 << 24
     });
     const wallMs = Date.now() - t0;
     const tail = () => ((r.stderr || '') + (r.stdout || '')).split('\n').filter((l) => l && !l.startsWith('RESULT ')).slice(-3).join(' | ');
-    if (r.error) { F('child spawn error ' + (r.error.code || '') + ' ' + r.error.message + ' (timeout ' + FB64_NOINLINE_TIMEOUT_MS + ' ms, signal ' + r.signal + ') -- fail closed'); return; }
+    const why = childReason(r, capMs);
+    if (why.startsWith('timed out')) { F('child ' + why + ' -- fail closed'); return; }
+    if (r.error) { F('child spawn error ' + (r.error.code || '') + ' ' + r.error.message + ' (timeout ' + capMs + ' ms, signal ' + r.signal + ') -- fail closed'); return; }
     if (r.status !== 0) { F('child exited ' + r.status + (r.signal ? ' (signal ' + r.signal + ')' : '') + ' -- fail closed: ' + tail()); return; }
     const lines = (r.stdout || '').split('\n').filter((l) => l.startsWith('RESULT '));
     if (lines.length !== 1) { F('child printed ' + lines.length + ' RESULT line(s) (want exactly 1) -- fail closed: ' + tail()); return; }
@@ -1143,6 +1175,8 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
 // (result ok, box >= 2), its three counts REPORTED. A missing or non-numeric
 // read / store / mutator count fails closed in either run, REPORTED or not.
 // No d8 / not pointer-compressed = one named SKIP (measures.fb64D8.skip), never ok.
+// A run that failed (d8Lane { fail }) is one FAIL line and ends the lane, with
+// measures.fb64D8 unset; after a failed inlined run the second run never starts.
 // az-d8 (PLAN-d8 task 3): d8-fb64.mjs forces TurboFan before each window and
 // prints STATUS lines (pre / post per window + two layout probes), so every run
 // gets --allow-natives-syntax; fb64D8Verdict (fb64-d8-verdict.mjs) gates the
@@ -1157,7 +1191,7 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
 // read by that count: keep them byte for byte.
 export function fb64D8Run(flags, args = []) {
     const d = d8Lane('./d8-fb64.mjs', ['--allow-natives-syntax', ...flags], args);
-    if (d.skip !== undefined) return d;
+    if (d.skip !== undefined || d.fail !== undefined) return d;
     let result = null;
     for (const line of d.results) {
         const rm = /^RESULT ok=(true|false)\b/.exec(line);
@@ -1166,13 +1200,15 @@ export function fb64D8Run(flags, args = []) {
     return { read: d.counts.read, store: d.counts.store, mutator: d.counts.mutator, box: d.counts.box, result, tail: d.tail, status: d.status };
 }
 
-function fb64D8Lane(ctx, fails) {
+export function fb64D8Lane(ctx, fails) {
     const args = ctx.control.fb64D8Unoptimized === true ? ['never'] : [];
     const inl = fb64D8Run([], args);
     if (inl.skip !== undefined) { ctx.measures.fb64D8 = { skip: inl.skip }; return; }
+    if (inl.fail !== undefined) { fails.push('T6 FB64 d8: inlined lane ' + inl.fail + ' -- fail closed'); return; }
+    for (const line of fb64D8Verdict('inlined', inl, true)) fails.push(line);
     const noinl = fb64D8Run(['--no-turbo-inlining'], args);
     if (noinl.skip !== undefined) { ctx.measures.fb64D8 = { skip: noinl.skip }; fails.push('T6 FB64 d8: the --no-turbo-inlining run skipped after the inlined run ran (' + noinl.skip + ') -- fail closed'); return; }
+    if (noinl.fail !== undefined) { fails.push('T6 FB64 d8: --no-turbo-inlining lane ' + noinl.fail + ' -- fail closed'); return; }
     ctx.measures.fb64D8 = { inl, noinl };
-    for (const line of fb64D8Verdict('inlined', inl, true)) fails.push(line);
     for (const line of fb64D8Verdict('--no-turbo-inlining', noinl, false)) fails.push(line);
 }
