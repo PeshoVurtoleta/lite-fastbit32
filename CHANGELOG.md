@@ -19,6 +19,9 @@ FastBit32.js is unchanged.
 - controls-runner: a BAD control also prints every indented fail line of its stderr (`  fail: `, capped at 40 + `(+K more)`), so a foreign fail line is not hidden behind the 6-line tail.
 - New `test/Fb64D8Verdict.test.mjs` (27 tests) and fixtures `test/fixtures/fb64-d8-golden.json`, `test/fixtures/controls-bad-stderr.txt`.
 - New must-fail control `fb64-d8-unoptimized` (`%NeverOptimizeFunction` in both d8 runs; its exclusive expect requires all 6 window lines); controls-runner prints a named d8 SKIP line and `controls ok (M d8 controls skipped: no pointer-compressed d8)` without a pointer-compressed d8; `soak-lane check --controls` needs `--d8 ran|skip` (soak-nightly passes the matrix value); the d8 probe is shared in `test/torture/d8-probe.mjs`; new `test/Fb64D8Control.test.mjs` (15 tests).
+- Control `fb64-sab-flip` is deterministic: its writer never stores the invalid word (dwell 0 / 200,000, mixed 0 / 20). The old back-to-back writer passed the T3 dwell gate on 3 of 280 hosted ubuntu legs (0 of 206 macOS). The gate's bars are unchanged; control mode now prints the T3 SAB MEASURE lines.
+- T6 `measureBop` finishes pending background compile jobs (`%FinalizeOptimization`) before it requests TurboFan, so a late Maglev job can no longer drop the request (that fail text was seen on 2 of 194 hosted macOS T6 runs). New `test/T6Drain.test.mjs`.
+- T6Floor and ControlsExpect print the complete stderr of a red controls-runner child (new `test/fixtures/child-diag.mjs`).
 
 ## [1.8.0] - 2026-12-10
 

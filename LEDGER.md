@@ -48,11 +48,11 @@ them; a number with no date / host / run count there carries none here either, a
    place. No bare numeric field declarations; a source pin enforces it. *(B10, C7)*
 3. **A gate that cannot fail is not a gate.** Every gate needs a must-fail control that
    fails for its own reason (an `expect` pattern), and a coverage floor counted in events, not
-   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, B24, C7, C9, C14)*
+   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
-   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24)*
-5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, C13)*
+   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26)*
+5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, C13)*
 6. **Read shared memory once into a local and validate the local.** A restore that validates
    one read and stores another fails open under a concurrent writer. *(B11, B16)*
 7. **Public fields cannot be a brand; a `#private` field is.** The public-field shape answers
@@ -65,7 +65,7 @@ them; a number with no date / host / run count there carries none here either, a
    NOISY / BUSY host gives NO verdict: the step is PENDING, never re-run for a green. A run that
    spans a host sleep is VOID the same way. *(B20, C5, C6)*
 10. **A harness exit must flush.** `process.exit()` drops queued pipe writes; the gate output
-    that explains the failure is exactly what is lost. *(B7)*
+    that explains the failure is exactly what is lost. *(B7, B27)*
 11. **Every refusal names a kill criterion before coding.** A member with no real consumer or
     recipe is rejected into this ledger, not shipped. *(A1, A2, A3)*
 12. **An outside claim about the JIT is a hypothesis until `--trace-deopt` or `%DebugPrint`
@@ -494,6 +494,9 @@ cross-platform half.
   (~1.8% per push), bar >= 2 6.02e-4, bar >= 1 1.35e-4 (~6.8e-4 per push). The bar is now
   >= 1 (maintainer ruling "Bar >= 1 (Recommended)"); the stuck writer (stores only -1: dwell
   200,000, mixed 0) still FAILS, and fb64-sab-flip still fails on the 10% dwell floor.
+- **Amended 2026-12-29 (B25).** The last clause is refuted: fb64-sab-flip read GREEN on 3 of 280 hosted ubuntu legs. The
+  bars are unchanged and the control is now deterministic. Held writer, hosted torture rows 2026-11-13..12-28: 0 of 747
+  below a bar (460 ubuntu, 287 macOS; dwell min 61,522; mixed min 3 on macOS, which A22's >= 4 would have failed).
 - **Gate.** `test/torture/t3-adversarial.mjs` (`FB64_SAB_DWELL_MIXED` = 1, A24);
   `test/FastBit64SabSkip.test.mjs` (H1 constants); control `fb64-sab-flip`;
   `test/FastBit64DocsQA.test.mjs` (CHANGELOG T3 bars == the constants).
@@ -702,6 +705,58 @@ cross-platform half.
   tests. Evidence, not a gate: SoakLane, Fb64D8Control, FastBit64TortureQA and Fb64D8Verdict `.test.mjs` on the
   approved files ran 100 tests, 100 pass, 0 fail (`.handoff/evidence/bb/fix-r1/tests.log`; batch from 2026-12-11
   07:18 UTC per its provenance.txt; quiet-lock PRELIMINARY load1 3.37; untimed).
+
+### B25. Control fb64-sab-flip could pass: an un-held writer can meet the dwell bars (N1, burst bc)
+
+- **What happened.** The must-fail control read `exit=0 ... left T3 GREEN (decorative gate)` on soak 50470742937, nightly
+  51939801101 (node 20) and soak 52289831320, all ubuntu: 3 of 280 ubuntu legs and 0 of 206 macOS legs, 2026-11-13..12-28.
+- **Root cause.** The control ran the old back-to-back writer and assumed that it fails the 10% dwell floor on every host.
+  The dwell of an un-held writer is a property of the host and of the compile tier, so a control built on it can pass.
+  Shown locally: with `--no-maglev --no-turbofan` the whole old control was GREEN in 11 of 20 runs, by default in 0 of 20.
+  NOT shown: which mechanism the three hosted legs hit. Their dwell was never printed (control mode printed no MEASURE
+  line). One preemption as the only cause is rejected by a pre-registered rank test (exact p = 0.0090): the three
+  children finished among the fastest legs, about as fast as a held-writer child. SMT placement is not excluded.
+- **Evidence.** `.handoff/bc/DIAGNOSIS.md` (pre-registrations P1, P3, P4 and results); `.handoff/evidence/bc/p1/` (110 hosted
+  runs: p1.out, held.out), `p3/`, `p4/` (f252867 build, 2026-12-28 UTC, M4 Pro, node v26.8.2, load1 3.67 and
+  18.44, PRELIMINARY).
+- **Law.** 3. A must-fail control must fail by construction, not by how a race usually lands.
+- **Fix.** Hold 0 now stores only the valid word: dwell 0 of 200,000 and mixed 0 of 20 on any schedule; the expect demands
+  exactly that. No bar moved. The old writer coming back is guarded by the real gate (it misses about 1% of ubuntu legs,
+  3 / 280) and by source pins of the default hold. Control mode now prints the T3 SAB lines.
+- **Gate.** control `fb64-sab-flip`; `test/FastBit64SabSkip.test.mjs`; `test/ControlsExpect.test.mjs` (flip rows).
+
+### B26. T6 lane failed closed: a background Maglev job can replace the TurboFan request (N3, burst bc)
+
+- **What happened.** `T6 FB64 witness: shipped E ... NaN B/op ... callee setWords not optimized and not inlined (status 0x19
+  maglev)` on two macOS legs: ci 48414868062 (2026-12-09) and soak 51933990041 (2026-12-26). 2 of 194 macOS and 0 of 355
+  ubuntu T6 runs. The gate failed closed on correct code.
+- **Root cause.** A concurrent Maglev job that started before measureBop prepared the callee can finish after
+  `%OptimizeFunctionOnNextCall`. V8 14.6 then installs it (`Compiler::FinalizeMaglevCompilationJob` cancels only when TurboFan
+  code is already active) and the pending TurboFan request is lost. The poison pass warms setWords without preparing it, and
+  this lane is the first to prepare it and never calls it. The mechanism is reproduced with the hosted fail text, on a
+  stand-in callee and with the install forced by the probe; that the
+  two hosted legs hit it is inferred (their logs hold no compile trace).
+- **Evidence.** `.handoff/evidence/bc/p2a/`: 20 / 20 f252867 harness runs fail with that text, 20 / 20 drained runs
+  read `optimized` (2026-12-28 UTC, M4 Pro, node v26.8.2, load1 6.21, PRELIMINARY); two earlier probe shapes never reached the setup and are VOID
+  (`p2a-void`, `p2a-void2`); `p1/n3count.out`.
+- **Law.** 4, 5. `verifyTracked` is unchanged and there is no retry: the state is made reachable, not the check weaker.
+- **Fix.** measureBop runs `%FinalizeOptimization()` after the warm loop and before the first mark; without that native it
+  fails closed and names it.
+- **Gate.** `test/T6Drain.test.mjs` (live, drain removed, native missing).
+
+### B27. A cut message hid what deviated in a bop-box red (N2, burst bc) -- cause OPEN
+
+- **What happened.** Nightly 51780039004 (2026-12-25, macOS, node v26.15.1) went red in `test/T6Floor.test.mjs` (the
+  controls-runner bop-box row). The five FB1024 16.000 B/op lines in the log looked like extra failures, but they are 5 of
+  the 28 rows the control REQUIRES.
+- **Root cause of the red.** UNPROVEN. The test printed only the last 600 characters of the runner's stderr, which cut the
+  part that could show the deviating or missing row. B24 is excluded (no d8 on that leg). B26 is consistent: its line
+  prints above the 28 rows. 0 of 24 bop-box children deviated under 12 at a time.
+- **Evidence.** `.handoff/evidence/bc/ci-logs/51780039004.log`; `p2b/` (24 children of the f252867 build, 2026-12-28 UTC,
+  M4 Pro, node v26.8.2, load1 2.81-3.79, PRELIMINARY).
+- **Law.** 10: the output that explains a failure must reach the log.
+- **Fix.** `test/fixtures/child-diag.mjs` prints the complete stderr in T6Floor and ControlsExpect. The gate is unchanged.
+- **Gate.** `test/ControlsExpect.test.mjs` (childDiag shape row; no tail slice of a runner's stderr).
 
 ---
 
