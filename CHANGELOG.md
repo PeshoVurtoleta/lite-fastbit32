@@ -22,6 +22,8 @@ FastBit32.js is unchanged.
 - Control `fb64-sab-flip` is deterministic: its writer never stores the invalid word (dwell 0 / 200,000, mixed 0 / 20). The old back-to-back writer passed the T3 dwell gate on 3 of 280 hosted ubuntu legs (0 of 206 macOS). The gate's bars are unchanged; control mode now prints the T3 SAB MEASURE lines.
 - T6 `measureBop` finishes pending background compile jobs (`%FinalizeOptimization`) before it requests TurboFan, so a late Maglev job can no longer drop the request (that fail text was seen on 2 of 194 hosted macOS T6 runs). New `test/T6Drain.test.mjs`.
 - T6Floor and ControlsExpect print the complete stderr of a red controls-runner child (new `test/fixtures/child-diag.mjs`).
+- T6 / T7 grandchildren (FB32 / FB64 noinline children, both d8 lanes, the T7 frame-pin child) and the two spawns in `test/OptStatusLayout.test.mjs` report a NAMED timeout first; `FASTBIT_TEST_CAP_MS` can shorten the T6 / T7 caps, never lengthen them. Fixed a fail-open: the d8 lanes ignored the exit status, so a d8 that printed a clean run and then exited non-zero, was killed or overflowed the output buffer passed. New `test/GrandchildTimeout.test.mjs` (LEDGER B28).
+- T6 FastBit1024 d8 lane: `loads` and `FastBit1024.prototype.loadFrom` are now forced to TurboFan and verified before and after the window; an unverified run fails closed with named lines and no count verdict; d8's output buffer is 64 MiB. New must-fail control `fb1024-d8-unoptimized` (58 named controls; a named SKIP without a pointer-compressed d8) and new `test/Fb1024D8.test.mjs`. Both d8 scripts also drain pending compile jobs before the forced compile (defensive; no such job was observed) (LEDGER B29).
 
 ## [1.8.0] - 2026-12-10
 

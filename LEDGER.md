@@ -48,11 +48,11 @@ them; a number with no date / host / run count there carries none here either, a
    place. No bare numeric field declarations; a source pin enforces it. *(B10, C7)*
 3. **A gate that cannot fail is not a gate.** Every gate needs a must-fail control that
    fails for its own reason (an `expect` pattern), and a coverage floor counted in events, not
-   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, C7, C9, C14)*
+   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, B28, B29, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
-   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26)*
-5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, C13)*
+   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26, B29)*
+5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, B28, B29, C13)*
 6. **Read shared memory once into a local and validate the local.** A restore that validates
    one read and stores another fails open under a concurrent writer. *(B11, B16)*
 7. **Public fields cannot be a brand; a `#private` field is.** The public-field shape answers
@@ -705,6 +705,7 @@ cross-platform half.
   tests. Evidence, not a gate: SoakLane, Fb64D8Control, FastBit64TortureQA and Fb64D8Verdict `.test.mjs` on the
   approved files ran 100 tests, 100 pass, 0 fail (`.handoff/evidence/bb/fix-r1/tests.log`; batch from 2026-12-11
   07:18 UTC per its provenance.txt; quiet-lock PRELIMINARY load1 3.37; untimed).
+- **2026-12-29.** The FastBit1024 twin got the same fix (B29); `d8Lane` under both lanes now gates the exit status (B28).
 
 ### B25. Control fb64-sab-flip could pass: an un-held writer can meet the dwell bars (N1, burst bc)
 
@@ -743,6 +744,7 @@ cross-platform half.
 - **Fix.** measureBop runs `%FinalizeOptimization()` after the warm loop and before the first mark; without that native it
   fails closed and names it.
 - **Gate.** `test/T6Drain.test.mjs` (live, drain removed, native missing).
+- **2026-12-29.** The same drain went into both d8 scripts, DEFENSIVE only (B29).
 
 ### B27. A cut message hid what deviated in a bop-box red (N2, burst bc) -- cause OPEN
 
@@ -757,6 +759,60 @@ cross-platform half.
 - **Law.** 10: the output that explains a failure must reach the log.
 - **Fix.** `test/fixtures/child-diag.mjs` prints the complete stderr in T6Floor and ControlsExpect. The gate is unchanged.
 - **Gate.** `test/ControlsExpect.test.mjs` (childDiag shape row; no tail slice of a runner's stderr).
+
+### B28. The d8 lanes ignored the exit status, and grandchild timeouts had no name (F3 / F4, burst ba)
+
+- **What happened.** `d8Lane` did not look at the exit status or the spawn error. A d8 that printed a complete clean
+  run and then exited non-zero gave 0 fail lines and a clean record: a fail-open. The reviewer's probes show the same
+  for a d8 that was killed (SIGKILL, SIGTERM, or a TERM trap that exits 0 at the cap) and for output over the buffer
+  (ENOBUFS). Separately, a hung T6 / T7 grandchild read as a spawn error or an unnamed line, not as a timeout.
+- **Root cause.** The lane judged only the text it parsed; `childReason` (C13) was not applied to the grandchildren.
+- **Fix.** A failed d8 run is exactly one named line and no record; a failed inlined run ends the lane, so the
+  `--no-turbo-inlining` run does not start. Inlined verdict lines are now pushed before the second run, so they print
+  even when that run then SKIPs (before: only the skip line). The FB32 / FB64 noinline children and the T7 frame-pin
+  child report `timed out` first; the two `test/OptStatusLayout.test.mjs` spawns assert `childReason` (fixed 60 s
+  cap). `FASTBIT_TEST_CAP_MS` can shorten the T6 / T7 caps, never lengthen them; a malformed value makes T7 say
+  `child not started: ...` and makes the T6 lanes throw a RangeError that their callers report as a lane line.
+- **Review lesson.** The first hang rows checked only the message, which the lane prints from the same variable, so a
+  mutant that left the default constant in the `spawnSync` call passed. The rows now also bound the wall time (30 s),
+  and that mutant is red at all four spawn sites.
+- **Evidence.** Built on 9841d1c; approved snapshot `.handoff/approved/ba/`; spec `.handoff/ba/PLAN-ba.md`. 2026-12-29
+  UTC, PRELIMINARY (host model not stated). r1 (Node v26.8.2, load1 2.48 before, 1.91 after):
+  `.handoff/evidence/ba/r1/R1h.log` (an exports-only copy of the old code with caps cut to 3 s: 12 of the 13 rows that
+  can run there fail, the clean-run control passes, and the 3 `fb1024D8Row` rows stop at a missing export; "d8 prints
+  a clean run then exits 3": actual `[]`), `r1/R2h.log` (the untouched old FB32 lane ignored the 1500 ms cap and ran
+  180 s), r2 (load1 1.83 at start; its provenance states no Node): `r2/s1.log` .. `s4.log` (the spawn-constant mutant
+  red). Reviewer probes `.handoff/ba/rev1/probe-base-x.log` and `probe-head-x.log`; the mutant passing the old rows
+  `rev1/c1.log`, `c2.log` (these state no date or Node).
+- **Law.** 3 (a message-only row could not fail on the wrong cap), 5 (the harness failed open).
+- **Gate.** `test/GrandchildTimeout.test.mjs`.
+
+### B29. The T6 FastBit1024 d8 lane did not verify the tier it measured (az-d8-2 + bc-2, burst ba)
+
+- **What happened.** `test/torture/d8-loadfrom.mjs` used a fixed warm-up and no tier check, the twin of B24. Old lane,
+  runs with `loadFrom` over 2 scavenges per 1e6: 0 / 4 alone, 15 / 32 at 16-way, 12 / 32 in a same-round A/B. New
+  lane in the same three setups: 0 / 4, 0 / 32, 0 / 32.
+- **Root cause.** As B24: nothing forced or verified TurboFan, so under load a window could measure other code.
+- **Fix.** `loads` AND its callee `FastBit1024.prototype.loadFrom` are forced to TurboFan and verified before and after
+  the window (6 STATUS lines); the pure verdict `test/torture/fb1024-d8-verdict.mjs` gives an unverified run named
+  fail-closed lines and no count verdict. d8's output buffer is 64 MiB. `fb1024Pop` is module-private and has no
+  STATUS line; `--trace-turbo-inlining` showed it inlined into `loadFrom`.
+- **Drain (bc-2).** `d8-fb64.mjs` `arm()` and `d8-loadfrom.mjs` run `%FinalizeOptimization()` before the mark. This
+  is DEFENSIVE against the B26 shape, not a fixed race: no concurrent job was seen in 20 warm-up runs per script, and
+  only order pins hold it.
+- **Known gap.** The control `fb1024-d8-unoptimized` does NOT notice a never mode that misses only the window function
+  `loads`. A source pin in `test/Fb1024D8.test.mjs` does.
+- **Evidence.** Built on 9841d1c, on top of B28; spec `.handoff/ba/PLAN-azd82.md`. 2026-12-29 UTC, Node v26.8.2, d8
+  15.7.37, 12-core host (model not stated), quiet-lock QUIET at each lock start (load1 1.78-2.26; 2.09 for task0;
+  baseline 1.34), under `.handoff/evidence/azd82/`: `task0/b-frozen-alone.log`, `b-new-alone.log`,
+  `b-frozen-16way.log`, `b-new-16way.log`, `b-ab-16way.log`; `task0/f-warm-alone.log` and `f-warm-16way.log` (no 0x200
+  in the post-warm-up status, 20 runs per script); `task0/d-trace-inlining.log`; `a2-live.log`, `a2-load.log` (0 / 32
+  fail lines), `a2-never.log`; `controls-final.log` (three named controls only, not the full set);
+  `mut/m-never-method-only-{runner,tests}.log` (the gap: runner ok, pin red).
+- **Law.** 3, 4, 5.
+- **Gate.** control `fb1024-d8-unoptimized` (57 -> 58 named controls; d8 controls 1 -> 2; named SKIP without a
+  pointer-compressed d8); `test/Fb1024D8.test.mjs` (20 tests); 5 rows in `test/GrandchildTimeout.test.mjs` (21 tests
+  in all); the 58 pin in `test/FastBit64TortureQA.test.mjs`.
 
 ---
 
@@ -844,6 +900,7 @@ cross-platform half.
 - **Law.** 3, 14 (a window must be able to see one box per op).
 - **Gate.** `test/torture/d8-fb64.mjs`, `d8-loadfrom.mjs`; `SoakLane.test.mjs` store defaults
   47 / 68 as stated in HISTORY (x).
+- **2026-12-29.** FB1024's `loadFrom` window is now forced and verified TurboFan; the d8 output buffer is 64 MiB (B29).
 
 ### C8. FastBit64 T6 lanes in an `--no-turbo-inlining` child
 
@@ -904,11 +961,14 @@ cross-platform half.
 - **What happened.** Rows and runners that judged an exit code first read a cap kill as an ordinary failure.
   The cap-kill reason now comes first in `childReason` (`test/witness/child-cap.mjs`), in the SoakLane `ran()`
   helper (9774b7d: "timed out after 20000 ms", then no spawn error, then no signal) and in the controls-runner
-  spawn failure line (G1, approved/az-g1).
+  spawn failure line (G1, approved/az-g1). 2026-12-29: also in `d8Lane` (with the exit status), the FB32 / FB64
+  noinline children, the T7 frame-pin child and the two `OptStatusLayout` spawns (B28). A row that checks only the
+  message does not prove the cap reached the spawn: bound the wall time too.
 - **Evidence.** 96c8b23, 9774b7d; lite-utils LEDGER law 1 and #46 (`capSync` / `armCap` / `noTimeout`,
   "timed out after <cap> ms").
 - **Law.** lite-utils law 1; this ledger's 5.
-- **Gate.** `test/ChildCap.test.mjs`, `test/SoakLane.test.mjs`, `test/ControlsExpect.test.mjs`.
+- **Gate.** `test/ChildCap.test.mjs`, `test/SoakLane.test.mjs`, `test/ControlsExpect.test.mjs`,
+  `test/GrandchildTimeout.test.mjs`.
 
 ### C14. Exit-code-only matchers, and the anchored regex (burst ay)
 
