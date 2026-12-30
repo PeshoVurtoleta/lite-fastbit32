@@ -1754,3 +1754,41 @@ agent does.
 Run the code before planning the code. Reading `hasAll` in the 1.2.0 source,
 it looks correct. Run it with the mask that `BitMapper` produces and it is
 not.
+
+---
+
+## 8. Measured, not adopted: a full-set path in `FastBit1024.intersectionSize` (note added 2026-12-30 from the Learning session)
+
+Idea: when all 32 words are non-empty in both sets (`(other._active & this._active) === -1`), leave the walk over the
+non-empty words and count all 32 in a separate function. Two forms were tried: a plain loop, and carry-save adders that
+take 8 words at a time (Harley-Seal). `unionSize`, `differenceSize` and `symmetricDifferenceSize` call
+`intersectionSize`, so they would gain too.
+
+PRELIMINARY: one host, not quiet (load1 2.49). Copies of `FastBit32.js` at 807b66b / ca3c360f, Apple M4 Pro, Node
+v26.8.2, under `quiet-lock`, 2 runs, 3 compiled copies per form, median of 15 rounds, 16 pairs of sets per row. ns per
+call, run 1 / run 2:
+
+| non-empty words, the same in both sets | as shipped | identical twin | full: plain loop | full: carry-save |
+|---|---|---|---|---|
+| 32, half the bits | 49.9 / 50.2 | 49.8 / 50.2 | 36.0 / 35.9 | 26.9 / 27.1 |
+| 32, about 1.5 bits each on average | 50.0 / 49.9 | 49.8 / 50.0 | 36.1 / 36.1 | 27.1 / 27.2 |
+| 31 | 48.8 / 48.7 | 48.7 / 48.7 | 48.7 / 48.9 | 48.5 / 48.7 |
+| 16 | 28.5 / 28.6 | 28.5 / 28.5 | 28.8 / 28.9 | 28.9 / 29.0 |
+| 4 | 12.6 / 12.7 | 12.7 / 12.8 | 12.6 / 12.6 | 12.7 / 12.7 |
+| 1 | 9.1 / 9.2 | 9.3 / 9.3 | 9.3 / 9.4 | 9.3 / 9.4 |
+
+- **Limits fixed before any result was seen:** full sets at least 1.2x faster in both runs, and no other row slower
+  than the gap between the shipped form and its twin.
+- **Verdict: the first limit passed, the second FAILED.** Carry-save is 1.8x to 1.9x faster on full sets. At 16 words it
+  is 0.4 ns (1.4%) slower in both runs, where the twin gap is at most 0.1 ns. The cause is not isolated: the check also
+  runs at 31 and 4 words, which show no clear loss, and copies of the shipped code differ by up to 0.4 ns at 16 words. The
+  plain loop is 1.4x faster on full sets and fails the second limit too (0.3 ns slower at 16 words).
+- Why it is not worth more work now: one empty word in either set removes the gain, the full case saves about 23 ns per
+  call, and no consumer that needs it is known. The method's bytecode grows from 222 to 254 bytes, plus the new function
+  (RESEARCH.md section 17.1 lists 130 B: that was the draft body).
+- All four size methods of every form matched a `Set` on 1,500 random pairs in each run. Only about 32 of them per run
+  (expected, not counted) reach the full-set path; the seed was not logged.
+- NOT tested: x64, other Node versions, B/op, inlining in a caller (all 12 compiled copies share one calling loop), the
+  times of the other three methods, and carry-save fed only the non-empty words (it can add any 8 words, so it does not
+  strictly need a full set). The script and the log are not kept in this repository.
+- **Reopens with:** a consumer that often compares sets with all 32 words in use. Fix the kill rule before the run.
