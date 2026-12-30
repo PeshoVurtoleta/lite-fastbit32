@@ -48,11 +48,11 @@ them; a number with no date / host / run count there carries none here either, a
    place. No bare numeric field declarations; a source pin enforces it. *(B10, C7)*
 3. **A gate that cannot fail is not a gate.** Every gate needs a must-fail control that
    fails for its own reason (an `expect` pattern), and a coverage floor counted in events, not
-   time, so it cannot pass by missing the thing it tests. *(A10, A11, A12, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, B28, B29, C7, C9, C14)*
+   time, so it cannot pass by missing the thing it tests. *(A10, A11, A12, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, B28, B29, B31, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
    layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26, B29, B30)*
-5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, B28, B29, B30, C13)*
+5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, B28, B29, B30, B31, C13)*
 6. **Read shared memory once into a local and validate the local.** A restore that validates
    one read and stores another fails open under a concurrent writer. *(B11, B16)*
 7. **Public fields cannot be a brand; a `#private` field is.** The public-field shape answers
@@ -358,7 +358,7 @@ cross-platform half.
   unsigned double") was later REFUTED as the load cause (B3).
 - **Gate.** `test/torture/harness.mjs` `measureBop` (synchronous `%OptimizeFunctionOnNextCall`,
   `%GetOptimizationStatus` before and after each window); torture guard 6; controls
-  `bop-unoptimized`, `bop-unoptimized-callee`.
+  `bop-unoptimized`, `bop-unoptimized-callee`. Since burst bf1 both also need the 34 noinline child lanes (B31).
 
 ### B3. `highest()` boxed a float64 into `Math.clz32` (T6-LOAD, T6-FIX2; 1.6.1)
 
@@ -977,6 +977,40 @@ cross-platform half.
   B26 rows, which now starts its job inside the warm loop. Cutting the predrain's op call or its drain gives 0x1 again;
   cutting its baseline call fails only on the rows' setup (`mutants/`).
 
+### B31. The withhold controls never reached the noinline children (burst bf1)
+
+- **What happened.** Three defects, none in the library.
+  (1) The gap in the controls' reach: `bop-unoptimized` and `bop-unoptimized-callee` withheld TurboFan from the inlined
+  T6 lanes only. Under both, the 34 lanes of the two `--no-turbo-inlining` children (28 FastBit64, 6 FastBit32) read
+  `optimized`. Found by the bf-t qa pass. The lanes' own check was sound: a probe copy that passed the mode to both
+  children made 34 of 34 fail in both modes. No wrong verdict on the library is known from this gap.
+  (2) The ignored value: `measureBop` did no withholding for a `withhold` value it did not know, and said nothing.
+  (3) The crash: `withhold: 'callee'` with an empty `callees` list hit a V8 fatal check (`IsJSFunction`) and killed the
+  process. No T6 caller did (2) or (3).
+- **Root cause.** (1) Both children called `measureBop` with `{ callees }` only, and each control's `expect` named one
+  inlined lane, so no row saw the children. (2) `measureBop` checked the option names, not the value of `withhold`.
+  (3) `callees[0]` went to `%NeverOptimizeFunction` with no type check.
+- **Evidence.** Base 3993554. `.handoff/evidence/bft/qa/`: `raw-bop-unoptimized.log`,
+  `raw-bop-unoptimized-callee.log` (each prints the 6 FastBit32 lanes as `optimized` and no FastBit64 child line),
+  `probes.log` (the fatal check). `.handoff/evidence/bf1/`: `coder/mutants/OLD-3993554.log` (the new test on the old
+  code: under both controls 0 of the 34 child lanes read NaN and no fail line; an unknown `withhold` does not throw),
+  `probe-withhold.log` (the probe; it states no Node), `coder/` (`assertions.log`, `controls-runner.log`,
+  `torture-normal.log`, `mutants/`), `rev/`. That an unknown value did no withholding is read from the base source,
+  `harness.mjs:593-594`. 2026-12-30 UTC, node v26.8.2 / V8 14.6.202.34, the new test also on Node 18, 20, 22 and 24;
+  12-core host (model not stated), untimed, PRELIMINARY: load1 1.72-10.24 in the logs. No hosted CI run of the fix at
+  this date.
+- **Law.** 3, 5.
+- **Fix.** Harness only; `FastBit32.js` is unchanged. T6 hands the mode to both children as env `T6_WITHHOLD`
+  (`off` | `op` | `callee`), always set, so an inherited value does not reach them. A child refuses an unknown or unset
+  value before any lane, and reports the mode back; a wrong echo fails closed. Both `expect` patterns now need one
+  inlined lane and all 34 child lanes, each NaN with 0 valid windows for that control's reason. `measureBop` throws a
+  TypeError for an unknown `withhold`, and for `'callee'` with no function in `callees[0]`. `FB32_NOINLINE_LANES` moved
+  to `test/torture/fb32-lanes.mjs`.
+- **Gate.** `test/T6Withhold.test.mjs`, 32 rows (2 of them a named SKIP below V8 14); controls `bop-unoptimized` and
+  `bop-unoptimized-callee` (the count of controls stays 58). Limit: controls-runner prints the first 40 fail lines of a
+  BAD control, so its log may not name the child lane that deviated, and a lane that reads `optimized` prints no fail
+  line.
+
 ---
 
 ## C. Gate evolution
@@ -1075,7 +1109,8 @@ cross-platform half.
 - **Evidence.** 34c2995; `RESEARCH.md` section 18.1 control (`x >>> 0` callee: 0.000 inlined,
   16.000 under `--no-turbo-inlining`).
 - **Law.** 1, 4.
-- **Gate.** `test/torture/t6-fb64-noinline.mjs`; control `fb64-noinline-flag-drop`.
+- **Gate.** `test/torture/t6-fb64-noinline.mjs`; control `fb64-noinline-flag-drop`; controls `bop-unoptimized`,
+  `bop-unoptimized-callee` (B31).
 
 ### C9. Dwell witness (A18): count the writer's dwell, not a clock
 
