@@ -5,3 +5,4 @@
 /.handoff/
 /.gate-release.json*
 /audit/
+.idea/
