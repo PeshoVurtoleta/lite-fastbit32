@@ -875,7 +875,7 @@ cross-platform half.
 - **Fix.** A failed d8 run is exactly one named line and no record; a failed inlined run ends the lane, so the
   `--no-turbo-inlining` run does not start. Inlined verdict lines are now pushed before the second run, so they print
   even when that run then SKIPs (before: only the skip line). The FB32 / FB64 noinline children and the T7 frame-pin
-  child report `timed out` first; the two `test/OptStatusLayout.test.mjs` spawns assert `childReason` (fixed 60 s
+  child report `timed out` first; the child rows of `test/OptStatusLayout.test.mjs` assert `childReason` (fixed 60 s
   cap). `FASTBIT_TEST_CAP_MS` can shorten the T6 / T7 caps, never lengthen them; a malformed value makes T7 say
   `child not started: ...` and makes the T6 lanes throw a RangeError that their callers report as a lane line.
 - **2026-12-30, cap kill signal (ruling D-ba-1).** The four lane caps (d8, FB32 / FB64 noinline, T7 frame-pin) kill
@@ -883,11 +883,22 @@ cross-platform half.
   1500 ms cap and a child life of 12000 ms, the lane returned after 12046 ms (node child) and 12202 ms (fake d8) (one
   run, load1 2.33 at start). Two rows run a child that ignores SIGTERM and bound the wall; three rows check that a
   SIGKILL before the cap does not read as a timeout. `killSignal` dropped at any one of the four sites turns at least
-  one row red. Outside the ruling, still SIGTERM: the caps in controls-runner.mjs and
-  `test/OptStatusLayout.test.mjs`. Review r1 caught a row that pinned the T7 child's stderr as empty: Node 20 / 22
-  print a flag warning there under `--jitless`, so the row was red on them; proofs on one Node version do not cover
-  an engine-printed line. Evidence `.handoff/evidence/bd/capkill/` (old.log, new.log, m-*.log on Node v26.8.2; r2/ on
-  macOS v18 (T7 rows skip), v20, v22, v26 and Ubuntu v22, v24); approved snapshot `.handoff/approved/capkill/`.
+  one row red. Outside that ruling were the caps in controls-runner.mjs and `test/OptStatusLayout.test.mjs` (next
+  bullet). Review r1 caught a row that pinned the T7 child's stderr as empty: Node 20 / 22 print a flag warning there
+  under `--jitless`, so the row was red on them; proofs on one Node version do not cover an engine-printed line.
+  Evidence `.handoff/evidence/bd/capkill/` (old.log, new.log, m-*.log on Node v26.8.2; r2/ on macOS v18 (T7 rows
+  skip), v20, v22, v26 and Ubuntu v22, v24); approved snapshot `.handoff/approved/capkill/`.
+- **2026-12-30, the runner and OptStatusLayout (ruling D-bd-1, unit cap-kill-2).** The control child of
+  controls-runner.mjs and the children of `test/OptStatusLayout.test.mjs` (one shared spawn now, was two) are killed
+  with SIGKILL at the cap. Before, with a 1500 ms cap and a child life of 12000 ms, the runner returned after 12166 ms
+  and still printed the right `timed out after 1500 ms -> BAD` line, so only a wall bound shows the defect; the
+  OptStatusLayout spawn without `killSignal` returned after 12042 ms (Node v26.8.2, one run each). One row per file
+  runs a child that ignores SIGTERM; one runner row pins `killed by signal SIGKILL`, a branch no row covered; one row
+  pins the single spawn site. `killSignal` dropped at either site turns its row red. The runner's line does not name
+  the signal, so its row would not notice SIGHUP in place of SIGKILL (reviewer, accepted). Not in the ruling, and
+  still on the default SIGTERM: the outer caps in the ControlsExpect, FastBit64SabSkip, Fb1024D8, Fb64D8Control,
+  SoakLane, T6Floor, WitnessProgramQA and WitnessWarmup tests. Evidence `.handoff/evidence/ck2/` (macOS Node 18, 20,
+  22, 24, 26; Ubuntu arm64 22, 24, 26); approved snapshot `.handoff/approved/ck2/`.
 - **Review lesson.** The first hang rows checked only the message, which the lane prints from the same variable, so a
   mutant that left the default constant in the `spawnSync` call passed. The rows now also bound the wall time (30 s),
   and that mutant is red at all four spawn sites.
@@ -900,7 +911,8 @@ cross-platform half.
   red). Reviewer probes `.handoff/ba/rev1/probe-base-x.log` and `probe-head-x.log`; the mutant passing the old rows
   `rev1/c1.log`, `c2.log` (these state no date or Node).
 - **Law.** 3 (a message-only row could not fail on the wrong cap), 5 (the harness failed open).
-- **Gate.** `test/GrandchildTimeout.test.mjs`.
+- **Gate.** `test/GrandchildTimeout.test.mjs`; since cap-kill-2 also `test/ControlsExpect.test.mjs` and
+  `test/OptStatusLayout.test.mjs`.
 
 ### B29. The T6 FastBit1024 d8 lane did not verify the tier it measured (az-d8-2 + bc-2, burst ba)
 
@@ -1113,7 +1125,7 @@ cross-platform half.
   The cap-kill reason now comes first in `childReason` (`test/witness/child-cap.mjs`), in the SoakLane `ran()`
   helper (9774b7d: "timed out after 20000 ms", then no spawn error, then no signal) and in the controls-runner
   spawn failure line (G1, approved/az-g1). 2026-12-29: also in `d8Lane` (with the exit status), the FB32 / FB64
-  noinline children, the T7 frame-pin child and the two `OptStatusLayout` spawns (B28). A row that checks only the
+  noinline children, the T7 frame-pin child and the `OptStatusLayout` children (B28). A row that checks only the
   message does not prove the cap reached the spawn: bound the wall time too.
 - **Evidence.** 96c8b23, 9774b7d; lite-utils LEDGER law 1 and #46 (`capSync` / `armCap` / `noTimeout`,
   "timed out after <cap> ms").
