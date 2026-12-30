@@ -552,6 +552,9 @@ const K = 65536;
 const WINDOWS = 8;
 const WARM = 1024;
 const BOP_OPTS = ['callees', 'withhold'];
+// The withhold modes by name -> measureBop's opts.withhold value. T6 hands the
+// name to its noinline children as env T6_WITHHOLD; they map it back here.
+export const WITHHOLD_MODES = Object.freeze({ off: false, op: true, callee: 'callee' });
 
 // A window reads `after` SYNCHRONOUSLY (right after the K-op loop, before any
 // allocation the scavenge count could hide), THEN awaits a settle so the
@@ -576,22 +579,30 @@ async function runWindow(opFn) {
 // opts.callees: every function opFn may reach (collectMethods of the classes
 //   it touches, plus local callbacks). Each is force-marked and verified, so a
 //   callee TurboFan does not inline still runs TurboFan code.
-// opts.withhold: control only (bop-unoptimized) -- %NeverOptimizeFunction on
-//   opFn before forcing; the lane MUST fail closed with "op not optimized".
+// opts.withhold: controls only, %NeverOptimizeFunction before forcing; the lane
+//   MUST fail closed. true (bop-unoptimized): on opFn, "op not optimized";
+//   'callee' (bop-unoptimized-callee): on callees[0], "callee <name> not
+//   optimized". Any other value but undefined / false throws, and so does
+//   'callee' with no function in callees[0].
 // runWindow itself is not forced: its loop passes a Smi `i` (< K) and calls
 // opFn and baselineFn through the same site, so its own cost cancels in
 // net = op - baseline.
 export async function measureBop(opFn, baselineFn, opts) {
     const o0 = opts === undefined ? {} : opts;
     for (const k of Object.keys(o0)) if (!BOP_OPTS.includes(k)) throw new TypeError('measureBop: unknown option "' + k + '" (known: ' + BOP_OPTS.join(', ') + ')');
+    const withhold = o0.withhold;
+    if (withhold !== undefined && withhold !== false && withhold !== true && withhold !== 'callee') {
+        throw new TypeError('measureBop: withhold ' + (typeof withhold === 'string' ? JSON.stringify(withhold) : String(withhold)) + ' is not undefined, false, true or "callee"');
+    }
     const callees = o0.callees === undefined ? [] : o0.callees;
+    if (withhold === 'callee' && typeof callees[0] !== 'function') throw new TypeError('measureBop: withhold "callee" needs a function in callees[0], got ' + typeof callees[0]);
     const fail = (why) => ({ perOp: NaN, valid: 0, window0: NaN, status: 'not verified-optimized: ' + why });
     const N = natives();
     if (N === false) return fail('needs --allow-natives-syntax (' + NATIVES_REMEDY + ')');
     if (N.shift === null) return fail(layoutUnknownReason(N));
     if (N.drain === null) return fail(drainMissingReason());
-    if (o0.withhold === true) N.never(opFn);
-    if (o0.withhold === 'callee') N.never(callees[0]);
+    if (withhold === true) N.never(opFn);
+    if (withhold === 'callee') N.never(callees[0]);
     N.prep(opFn);
     N.prep(baselineFn);
     for (let i = 0; i < callees.length; i++) N.prep(callees[i]);

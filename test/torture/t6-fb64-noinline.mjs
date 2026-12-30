@@ -3,7 +3,11 @@
 //
 // Spawned by t6-alloc.mjs fb64NoinlineLane with the torture flags
 // (--allow-natives-syntax --expose-gc --min-semi-space-size=4
-// --max-semi-space-size=4) plus --no-turbo-inlining, env FB64_VARIANT=kexport.
+// --max-semi-space-size=4) plus --no-turbo-inlining, env FB64_VARIANT=kexport and
+// T6_WITHHOLD = off | op | callee, a key of harness WITHHOLD_MODES, handed to
+// measureBop as `withhold`. Under op / callee every lane must fail closed
+// (controls bop-unoptimized, bop-unoptimized-callee). Unset or unknown is one
+// fails row and no lane runs.
 // It builds that variant (fb64-variants.mjs; kexport exports the private
 // kernels so they can be verified TurboFan too), runs the SAME FB64_LANES table
 // (fb64-lanes.mjs, unchanged) on fb64Fixture(variant class) through harness
@@ -12,7 +16,8 @@
 // The parent gates it (this child gates nothing and never poisons feedback:
 // the ONE FastBit64 poisoning call site is t6-alloc.mjs fb64Poison, A5).
 //
-// RESULT fields: execArgv, variant, v8, pins (semi-space pins ok), lanes
+// RESULT fields: execArgv, variant, withhold (T6_WITHHOLD or null), v8, pins
+// (semi-space pins ok), lanes
 // [{ name, control, perOp, window0, valid, status }] (NaN -> JSON null; the
 // parent reads a non-number as NaN, never 0), moved (fb64FixtureMoved after the
 // table, null = unmoved), kernels (names in the callee list), kernelsTurbofan
@@ -27,6 +32,7 @@ import { FB64_LANES, fb64Fixture, fb64LaneCallees, fb64FixtureMoved } from './fb
 const res = {
     execArgv: process.execArgv.slice(),
     variant: process.env.FB64_VARIANT === undefined ? null : process.env.FB64_VARIANT,
+    withhold: process.env.T6_WITHHOLD === undefined ? null : process.env.T6_WITHHOLD,
     v8: process.versions.v8,
     pins: h.pinsOk(h.semiSpacePins()),
     lanes: [],
@@ -48,6 +54,8 @@ function turbofan(f) {
 }
 
 async function main() {
+    // own keys only: 'constructor' is not a mode; an unset T6_WITHHOLD fails too
+    if (!Object.hasOwn(h.WITHHOLD_MODES, String(res.withhold))) { res.fails.push('T6_WITHHOLD ' + JSON.stringify(res.withhold) + ': unknown (known: ' + Object.keys(h.WITHHOLD_MODES).join(', ') + ')'); return; }
     if (res.variant === null) { res.fails.push('FB64_VARIANT is not set'); return; }
     let v;
     try { v = await fb64Variant(res.variant); } catch (e) { res.fails.push('variant ' + res.variant + ' build threw ' + threw(e)); return; }
@@ -69,7 +77,7 @@ async function main() {
         if (built !== null) res.fails.push('fixture built off the int32 word contract: ' + built);
         const callees = [...h.collectMethods(C), ...fb64LaneCallees(f), ...kernels];
         for (const L of FB64_LANES) {
-            const m = await h.measureBop(L.op(f), baseline, { callees });
+            const m = await h.measureBop(L.op(f), baseline, { callees, withhold: h.WITHHOLD_MODES[res.withhold] });
             res.lanes.push({ name: L.name, control: L.control === true, perOp: m.perOp, window0: m.window0, valid: m.valid, status: m.status });
             if (res.moved === null && built === null) {
                 const mv = fb64FixtureMoved(f);

@@ -32,14 +32,18 @@
 // inlined every second op (nominal 8 B/op), so the parent's < 0.1 row MUST
 // fail. Fidelity row: new FBI(0).invert().value is 4294967295 under the
 // variant, -1 without. An unknown variant name is a fails row.
+// env T6_WITHHOLD (always set by the parent): off | op | callee, a key of harness
+// WITHHOLD_MODES, handed to measureBop as `withhold`. Under op / callee every lane
+// must fail closed (controls bop-unoptimized, bop-unoptimized-callee). Unset or
+// unknown is one fails row and no lane runs.
 // Prints exactly ONE stdout line `RESULT <json>`; the parent gates it (this
 // child gates nothing and never poisons feedback).
 //
 // RESULT fields: execArgv, target (argv[2] as given), variant (FB32_VARIANT or
-// null), v8, pins (semi-space pins ok), lanes [{ name, callees, perOp,
-// window0, valid, status, calleesTurbofan }] (NaN -> JSON null; the parent
-// reads a non-number as NaN, never 0), moved (null = no lane word broke its
-// contract: read-only words unchanged, xor scratch an int32, invert scratch
+// null), withhold (T6_WITHHOLD or null), v8, pins (semi-space pins ok), lanes
+// [{ name, callees, perOp, window0, valid, status, calleesTurbofan }] (NaN ->
+// JSON null; the parent reads a non-number as NaN, never 0), moved (null = no
+// lane word broke its contract: read-only words unchanged, xor scratch an int32, invert scratch
 // WORD or ~WORD and an int32 without a variant), fails (load / build / oracle
 // rows). Output goes through a write callback and process.exitCode, never a
 // bare process.exit after a pending write (CI-3).
@@ -76,6 +80,7 @@ const res = {
     execArgv: process.execArgv.slice(),
     target: process.argv[2] === undefined ? null : process.argv[2],
     variant: process.env.FB32_VARIANT === undefined ? null : process.env.FB32_VARIANT,
+    withhold: process.env.T6_WITHHOLD === undefined ? null : process.env.T6_WITHHOLD,
     v8: process.versions.v8,
     pins: h.pinsOk(h.semiSpacePins()),
     lanes: [],
@@ -114,6 +119,8 @@ function keeps(o, want) { return Object.is(o.value, want) ? null : 'word ' + o.v
 function int32Word(o) { return Object.is(o.value, o.value | 0) ? null : 'word ' + o.value + ' (want an int32)'; }
 
 async function main() {
+    // own keys only: 'constructor' is not a mode; an unset T6_WITHHOLD fails too
+    if (!Object.hasOwn(h.WITHHOLD_MODES, String(res.withhold))) { res.fails.push('T6_WITHHOLD ' + JSON.stringify(res.withhold) + ': unknown (known: ' + Object.keys(h.WITHHOLD_MODES).join(', ') + ')'); return; }
     if (res.target === null) { res.fails.push('argv[2] (target FastBit32.js path) is not set'); return; }
     let Lib;
     try { Lib = await import(pathToFileURL(res.target).href); } catch (e) { res.fails.push('import of ' + res.target + ' threw ' + threw(e)); return; }
@@ -168,7 +175,7 @@ async function main() {
     try {
         for (let li = 0; li < table.length; li++) {
             const [op, names, callees, contract] = table[li];
-            const m = await h.measureBop(op, baseline, { callees });
+            const m = await h.measureBop(op, baseline, { callees, withhold: h.WITHHOLD_MODES[res.withhold] });
             let tf = 0;
             for (let k = 0; k < callees.length; k++) if (turbofan(callees[k])) tf++;
             res.lanes.push({ name: LANE_NAMES[li], callees: names, perOp: m.perOp, window0: m.window0, valid: m.valid, status: m.status, calleesTurbofan: tf });

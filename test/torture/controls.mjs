@@ -4,7 +4,8 @@
 // `apply(ctx)` mutates the ctx in place. `cheap` controls run in-process inside
 // T9; the rest are exercised as child processes by controls-runner.mjs.
 
-import { FB64_LANE_NAMES } from './fb64-lanes.mjs';
+import { FB64_LANES, FB64_LANE_NAMES } from './fb64-lanes.mjs';
+import { FB32_NOINLINE_LANES } from './fb32-lanes.mjs';
 import { LANE_NAMES, LANE_SIGNED, parseSoakCycles } from './harness.mjs';
 
 // F1 (burst ay G1): the wall cap controls-runner.mjs puts on each torture.mjs
@@ -593,6 +594,21 @@ const FB64_D8_UNOPT_FORMS = ['inlined', '--no-turbo-inlining'].flatMap((run) => 
 const FB1024_D8_UNOPT_FORMS = ['window', 'method'].map((w) =>
     reEsc('T6 FB1024 img: d8 lane loadFrom ' + w + ' not verified TurboFan (status pre ') + D8_HEX + reEsc(', post ') + D8_HEX + reEsc(') -- counts not gated -- fail closed'));
 
+// bop-unoptimized / bop-unoptimized-callee (LEDGER law 3): one inlined lane and
+// every lane of both --no-turbo-inlining children must read NaN with 0 valid windows
+// for the control's own reason `why` (regex source), and the unoptimized status word
+// must not name turbofan (its tier text may be empty: `(status 0x1 )`). Not
+// exclusive: other T6 lanes fail under these controls too.
+const WITHHELD_PREFIXES = [
+    'T6 B/op: unsigned lane 0xFFFFFFFF',
+    ...FB64_LANES.map((l) => 'T6 FB64 noinline: ' + (l.control === true ? 'control ' : '') + 'lane ' + l.name),
+    ...FB32_NOINLINE_LANES.map((l) => 'T6 FB32 noinline: ' + (l.witness ? 'witness ' : '') + 'lane ' + l.name)
+];
+function withheldExpect(why) {
+    return new RegExp('^' + WITHHELD_PREFIXES.map((p) => '(?=[\\s\\S]*' + IND + reEsc(p) + ' = NaN B\\/op, valid=0 \\(expected [^\\n]*-- not verified-optimized: ' + why +
+        ' \\(status 0x[0-9a-f]+ (?![^)\\n]*turbofan)[^)\\n]*\\)' + EOL + ')').join(''));
+}
+
 function flipOracle(oracle) {
     // one corrupted function: popcount off by one -> every T5 count check diverges
     return { ...oracle, oCount: (v) => oracle.oCount(v) + 1 };
@@ -651,8 +667,9 @@ export const CONTROLS = {
     // T6-FIX: %NeverOptimizeFunction on every measured op. measureBop must refuse
     // the lane ("op not optimized") rather than measure it -- such an op reads
     // 0 B/op here (Sparkplug op, TurboFan callees), so only the check can fail it.
-    'bop-unoptimized': { tiers: ['T6'], cheap: false, expect: /T6 B\/op: unsigned lane 0xFFFFFFFF = NaN B\/op, valid=0 \(expected < 0\.1, >= 3 valid\) -- not verified-optimized: op not optimized \(status 0x[0-9a-f]+ (?![^)]*turbofan)/, apply(ctx) { ctx.control.bopUnoptimized = true; } },
-    'bop-unoptimized-callee': { tiers: ['T6'], cheap: false, expect: /T6 B\/op: unsigned lane 0xFFFFFFFF = NaN B\/op, valid=0 \(expected < 0\.1, >= 3 valid\) -- not verified-optimized: callee [^(]+ not optimized and not inlined \(status 0x[0-9a-f]+ (?![^)]*turbofan)/, apply(ctx) { ctx.control.bopUnoptimizedCallee = true; } },
+    // -callee: the same on callees[0]. Both noinline children get the mode too.
+    'bop-unoptimized': { tiers: ['T6'], cheap: false, expect: withheldExpect('op not optimized'), apply(ctx) { ctx.control.bopUnoptimized = true; } },
+    'bop-unoptimized-callee': { tiers: ['T6'], cheap: false, expect: withheldExpect('callee [^(\\n]+ not optimized and not inlined'), apply(ctx) { ctx.control.bopUnoptimizedCallee = true; } },
     't6-highest-old': { tiers: ['T6'], cheap: false, expect: /^(?=[\s\S]*T6 B\/op: unsigned lane 0xFFFFFFFF = (?:15\.9\d\d|16\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid\)(?! --))(?=[\s\S]*T6 B\/op: unsigned lane 2\*\*31 = (?:15\.9\d\d|16\.\d{3}) B\/op, valid=[3-7] \(expected < 0\.1, >= 3 valid\)(?! --))(?![\s\S]*T6 B\/op: SIGNED lane)/, apply(ctx) { highestOld(ctx.FB); } },
     'soak-stash': { tiers: ['T7'], cheap: false, expect: SOAK_STASH_EXPECT, apply(ctx) { ctx.control.soakStash = true; } },
     'soak-retain': { tiers: ['T7'], cheap: false, expect: SOAK_RETAIN_EXPECT, apply(ctx) { ctx.control.soakRetain = true; } },
