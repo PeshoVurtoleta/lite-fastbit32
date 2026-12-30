@@ -10,18 +10,20 @@
 //   old: HEAD's test/*.test.mjs with the frozen HEAD Hygiene     -> the gap: does the old set survive?
 // The old lane reads git history (git show) through GIT_DIR = the live .git, read-only.
 //
-// Fails closed (exit 1) on: a missing frozen file or a SHA.txt mismatch, an anchor count != 1, a non-empty
-// scratch root at start or end, a TAP stream with no tests or whose fail count disagrees with the parsed
-// rows, a control with any new-lane failure, a mutant with an empty or unexpected verdict.
+// Fails closed (exit 1) on: a missing frozen file or a SHA.txt mismatch, an anchor count != 1, a scratch
+// parent missing or inside the package, an unknown AF2_ONLY id, a run root not empty after the
+// runs, a TAP stream with no tests or whose fail count disagrees with the parsed rows, a control with any
+// new-lane failure, a mutant with an empty or unexpected verdict.
 //
 // Run (spawns processes; untimed verdicts, shared host -> under the quiet lock):
 //   node ~/.claude/hooks/quiet-lock.mjs run "fastbit32 af2 mutants" -- node test/fixtures/af2-mutants.mjs
-// Env: AF2_MUT_ROOT (scratch root; default <tmpdir>/fastbit32-af2-mut), AF2_JOBS (default 2).
+// Env: AF2_MUT_ROOT (PARENT of the per-run fastbit32-af2-mut-XXXXXX, must exist; default the OS temp dir),
+// AF2_JOBS (default 2).
 // AF2_ONLY=<id,id> runs a subset (plus the control). Flag: --new-only skips the old lane. AF2_DUMP=<id> prints that mutant's red-row TAP blocks.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-    readFileSync, writeFileSync, existsSync, mkdirSync, readdirSync, rmSync, rmdirSync, cpSync, symlinkSync
+    readFileSync, writeFileSync, existsSync, mkdtempSync, readdirSync, rmSync, cpSync, symlinkSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, isAbsolute, sep, basename } from 'node:path';
@@ -146,11 +148,14 @@ async function main() {
     const HERE = dirname(fileURLToPath(import.meta.url));
     const ROOT = resolve(HERE, '..', '..');
     const FROZEN = join(ROOT, '.handoff', 'frozen-af2');
-    const MUT_ROOT = resolve(process.env.AF2_MUT_ROOT || join(tmpdir(), 'fastbit32-af2-mut'));
+    const PARENT = resolve(process.env.AF2_MUT_ROOT || tmpdir());
     const JOBS = Number(process.env.AF2_JOBS || 2);
     const OLD = !process.argv.includes('--new-only');
-    if (!isAbsolute(MUT_ROOT) || MUT_ROOT === ROOT || (MUT_ROOT + sep).startsWith(ROOT + sep)) fail('scratch root inside the package: ' + MUT_ROOT);
+    if (!isAbsolute(PARENT) || PARENT === ROOT || (PARENT + sep).startsWith(ROOT + sep)) fail('scratch root inside the package: ' + PARENT);
+    if (!existsSync(PARENT)) fail('scratch parent missing: ' + PARENT + ' (AF2_MUT_ROOT)');
     if (!(JOBS >= 1 && JOBS <= 8)) fail('AF2_JOBS out of 1..8');
+    const ONLY = process.env.AF2_ONLY ? process.env.AF2_ONLY.split(',') : null;
+    for (const id of ONLY || []) if (!MUTANTS.some((m) => m.id === id)) fail('AF2_ONLY: unknown mutant ' + id);
 
     // frozen set, hashes from SHA.txt
     const shaTxt = join(FROZEN, 'SHA.txt');
@@ -176,9 +181,6 @@ async function main() {
     if (same.status !== 0) fail('an old-set test file differs from HEAD');
     if (createHash('sha256').update(git(['show', 'HEAD:' + HYG])).digest('hex').slice(0, 8) !== want.get(HYG)) fail('frozen Hygiene is not HEAD\'s');
     const OLD_RUN = oldFiles.map((f) => (f === HYG ? HYG_FROZEN : f));
-
-    if (existsSync(MUT_ROOT) && readdirSync(MUT_ROOT).length) fail('leftover scratch dir(s) in ' + MUT_ROOT + ': ' + readdirSync(MUT_ROOT).join(', '));
-    mkdirSync(MUT_ROOT, { recursive: true });
 
     const SKIP = new Set(['.git', 'node_modules', '.handoff', 'audit', '.bundle-check']);
     const tree = (id, edits) => {
@@ -221,22 +223,23 @@ async function main() {
     };
 
     const t0 = Date.now();
-    const ONLY = process.env.AF2_ONLY ? process.env.AF2_ONLY.split(',') : null;
-    for (const id of ONLY || []) if (!MUTANTS.some((m) => m.id === id)) fail('AF2_ONLY: unknown mutant ' + id);
     const RUN = ONLY ? MUTANTS.filter((m) => ONLY.includes(m.id)) : MUTANTS;
     const jobs = [['control', []], ...RUN.map((m) => [m.id, m.edits])];
     const res = new Map();
     let err = null;
-    await Promise.all(Array.from({ length: JOBS }, async () => {
-        while (jobs.length && !err) {
-            const [id, e] = jobs.shift();
-            try { res.set(id, await job(id, e)); } catch (x) { err = x; }
-        }
-    }));
-    const left = existsSync(MUT_ROOT) ? readdirSync(MUT_ROOT) : [];
-    if (left.length) fail('scratch root not empty after the runs: ' + left.join(', '));
-    if (existsSync(MUT_ROOT)) rmdirSync(MUT_ROOT);
-    if (err) throw err;
+    const MUT_ROOT = mkdtempSync(join(PARENT, 'fastbit32-af2-mut-'));
+    try {
+        await Promise.all(Array.from({ length: JOBS }, async () => {
+            while (jobs.length && !err) {
+                const [id, e] = jobs.shift();
+                try { res.set(id, await job(id, e)); } catch (x) { err = x; }
+            }
+        }));
+        if (err) throw err;   // first: a throw inside tree() leaves its dir, which must not mask the reason
+        const left = readdirSync(MUT_ROOT);
+        if (left.length) fail('scratch root not empty after the runs: ' + left.join(', '));
+    } finally { rmSync(MUT_ROOT, { recursive: true, force: true }); }
+    if (existsSync(MUT_ROOT)) fail('scratch root not removed: ' + MUT_ROOT);
 
     const tot = (t) => 'tests ' + t.tests + ' pass ' + t.pass + ' fail ' + t.fail + ' skip ' + t.skipped + ' todo ' + t.todo;
     const C = res.get('control');

@@ -573,7 +573,8 @@ for (const f of ['nightly.yml']) {
 // Re-pin ONLY with a reviewed ci.yml change.
 // bb-g task 6: re-pinned (was 5927cf5d...) for the known-SKIP comment naming the d8 control SKIP; sha verified with shasum -a 256 on the live file.
 // az-d8-2 task 6: re-pinned (was 2d0699ba...) for the D8_CONTROL_NAMES comment naming fb64-d8-unoptimized as an example only.
-const CI_SHA256 = 'dc567f704b82fd892d8630ece0b51963480f94a1c9976c01dfea352c07d071f6';
+// bd g3 task 9: re-pinned (was dc567f70...) for the comment naming HarnessHygiene R3; sha verified with shasum -a 256 on the live file.
+const CI_SHA256 = '913d6b74e2c2684eb802468c38bc30f9fb2609648d733643ac6da606e2f61552';
 function checkCiPin(path, want) {
     let b;
     try { b = readFileSync(path); } catch (e) { throw new Error('ci.yml unreadable (fail closed): ' + path); }

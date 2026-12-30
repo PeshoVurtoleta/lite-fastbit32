@@ -23,6 +23,7 @@ import {
   K, MAJORITY, REAL_KEYS, TEETH_KEYS, runRelease, roundRecord, decide,
 } from './witness-release.mjs';
 import { CONST_OPS } from './witness.mjs';
+import { childReason } from './witness/child-cap.mjs';
 import { spawnSync } from 'node:child_process';
 
 test('B2 control key is the SPEC P-4 literal and a real row', () => {
@@ -726,6 +727,11 @@ test('A1 main: summary.md write failure -> exit 3 (NO DATA)', async () => {
 });
 
 test('A1 entry point: `node test/perf-nightly.mjs --bogus` exits 3', () => {
-  const r = spawnSync(process.execPath, [join(HERE, 'perf-nightly.mjs'), '--bogus'], { encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [join(HERE, 'perf-nightly.mjs'), '--bogus'],
+    { encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL' });
+  assert.equal(childReason(r, 60000), '');
   assert.equal(r.status, 3);                             // kills: process.exitCode = 0 / not propagated
+  // kills: parseArgs throwing on an unknown option (the crash handler exits 3 too)
+  assert.match(r.stderr, /^perf-nightly: unknown option "--bogus" \(did you mean --out <dir>\?\) -- NO DATA \(exit 3\)$/m);
+  assert.doesNotMatch(r.stderr, /crashed/);
 });
