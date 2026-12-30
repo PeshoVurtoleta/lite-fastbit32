@@ -111,7 +111,8 @@ function arm(f, warm) {
     f(warm);
     // bc-2: drain the concurrent compile jobs before the mark, so none can finish
     // after it and replace the pending TurboFan request (LEDGER B26). Defensive:
-    // no such job was observed here (V8 starts none once a function is prepared).
+    // no such job was observed here: call-count tiering skips a prepared function, and
+    // each window function has a single closure (V8 can request a job at a second one).
     %FinalizeOptimization();
     %OptimizeFunctionOnNextCall(f);
     f(0);

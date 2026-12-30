@@ -299,9 +299,9 @@ export function warmShared(FB) {
 // repro.log). So measureBop FORCES optimization synchronously
 // (%OptimizeFunctionOnNextCall compiles on the next call, on this thread, so
 // host load cannot delay it) and VERIFIES it before and after every window. The
-// compile queues are drained first: a concurrent Maglev job that was started
-// before measureBop prepared the function could finish after the mark and replace
-// the pending TurboFan request.
+// compile queues are drained twice: before the warm-up (a concurrent job already
+// running, or requested when the op was created) and before the mark (a job started
+// during the warm-up). See measureBop.
 // The natives are compiled lazily through `new Function` so this module still
 // PARSES without --allow-natives-syntax (plain `node --test` files import it);
 // without the flag measureBop fails closed with a "needs" reason.
@@ -595,13 +595,26 @@ export async function measureBop(opFn, baselineFn, opts) {
     N.prep(opFn);
     N.prep(baselineFn);
     for (let i = 0; i < callees.length; i++) N.prep(callees[i]);
+    // Predrain (burst bf): V8 can request a concurrent TurboFan job for the op when a second
+    // closure of its literal is created; the first call starts it. It can read the feedback before the
+    // op's body has run and be installed by the drain below; N.opt is then a no-op, the
+    // forced call deopts and the lane fails closed on correct code (status 0x1). Reproduced
+    // on darwin arm64; the same text was seen once hosted (ubuntu x64, CI 52653465514), that
+    // it had this cause is inferred. So one call starts that job, and it and every job
+    // already pending (the poison pass warms setWords, never prepares it) are installed
+    // here: stale code deopts inside the warm loop instead.
+    baselineFn(0);
+    opFn(0);
+    N.drain();
     for (let i = 0; i < WARM; i++) { baselineFn(i); opFn(i); }
-    // A concurrent Maglev job started BEFORE this function prepared the callee (the
-    // poison pass warms setWords, never prepares it) can finish after the marks below
+    // A concurrent Maglev job still in flight here can finish after the marks below
     // and replace the pending TurboFan request. A callee the op never calls then stays
     // Maglev (status 0x19) and the lane fails closed on correct code. The same fail text
     // was seen on 2 hosted macOS legs (CI 48414868062, soak 51933990041): 2 of 194 macOS
-    // and 0 of 355 ubuntu T6 runs. So wait for every job and install it here, before the first mark.
+    // and 0 of 355 ubuntu T6 runs, before the predrain existed; their job (inferred) started
+    // before the callee was prepared, and the predrain now takes such a job. This drain is for
+    // a job started during the warm loop (none seen in T6; T6Drain makes one): wait for it and
+    // install it here, before the first mark.
     N.drain();
     N.opt(opFn);
     N.opt(baselineFn);
