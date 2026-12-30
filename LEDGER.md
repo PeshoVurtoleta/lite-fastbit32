@@ -68,8 +68,9 @@ them; a number with no date / host / run count there carries none here either, a
     that explains the failure is exactly what is lost. *(B7, B27)*
 11. **Every refusal names a kill criterion before coding.** A member with no real consumer or
     recipe is rejected into this ledger, not shipped. *(A1, A2, A3)*
-12. **An outside claim about the JIT is a hypothesis until `--trace-deopt` or `%DebugPrint`
-    shows it on this engine.** The audit's `rank(31)` deopt did not reproduce. *(A8, A12, B3)*
+12. **An outside claim about the JIT is a hypothesis until `--trace-deopt` or `%DebugPrint` shows
+    it on this engine.** The audit's `rank(31)` deopt did not reproduce in TurboFan code; Maglev
+    code on Node 24.22.3 and 26.8.2 does show it (A8, Scope). *(A8, A12, B3)*
 13. **Measured numbers enter docs from a run log of this cycle.** A control count came from a
     handoff note ("45", registry had 44) and a REPORTED cost cited a gitignored path; both were
     rejected in review. *(B17)*
@@ -183,11 +184,18 @@ cross-platform half.
 - **What happened.** An outside audit claimed `rank(31)` deopts (`(1 << 31) - 1` overflows).
   `rank-deopt.mjs`: 2e6 calls on bits 0..30, then 2e6 on bit 31 under `--trace-deopt`: 4
   bailouts, all OSR / insufficient-feedback in the probe's own loop, 0 overflow reasons.
-- **Root cause.** The `- 1` feeds only `&`, so V8 truncates to Word32; no overflow check.
+- **Root cause.** In `FastBit32.rank(31)`'s TurboFan code the `- 1` feeds only `&`, so V8
+  truncates to Word32; no overflow check.
 - **Evidence.** 435e748; `RESEARCH.md` section 14.1 row 2; probe in
   `.handoff/evidence/audit-2026-10-14/` (node v26.8.2 darwin/arm64).
 - **Law.** 12.
 - **Gate.** None; `test/Pinned.test.mjs` pins the 31-bit rank values (not re-verified here).
+- **Scope (burst be, 2026-12-30).** Holds for FastBit32.rank(31) in TurboFan code.
+  FastBit64.rank(31) has another body and does overflow-deopt there, once per function, on all
+  five Nodes run (18.20.8, 20.20.2, 22.23.5, 24.22.3, 26.8.2); so does FastBit32.nextSubset
+  when it is not inlined. Maglev code of FastBit32.rank(31) does too on Node 24.22.3 and
+  26.8.2. 0 B/op after it, in optimized code. Evidence `.handoff/evidence/be/` (provenance in
+  A12).
 
 ### A9. Section 16 "from siblings": what was NOT taken
 
@@ -275,14 +283,31 @@ cross-platform half.
     PRELIMINARY (load1 3.16 to 4.02).
 - **Root cause.** Form 1: the sum leaves int32. Form 2 on Node 24: OPEN, cause unknown; the slots loop inlines
   the same methods in all three builds (tr.log), so the survey rules out the inlining budget there.
-- **Traps.** (a) The first deopt check read 0 against 0 with a control that never fired, so it meant nothing
-  (survey statement, README.md). (b) A warm-up that reaches TurboFan hides the Maglev window: in dy.log form 1's
-  deopt is gone at 20 or more warm-up steps under default flags and stays with `--no-turbofan`.
-- **OPEN.** 1.8.0 itself shows overflow deopts on Node 24 on the `top` input (sets {31, 63} and {31, 32} after a
-  sparse warm-up; dy.log rows `v24.22.3 top a`: 9, 9, 9, 9, 7 at 5 to 80 warm-up steps and 0 from 160 by default; 11
-  at every step with `--no-turbofan`; Node 22 and 26 rows read 0). The survey words this as "only bit 31 / 63"; the
-  trigger can be wider: popcnt32's first line leaves int32 for every word with bit 31 set and bit 30 clear
-  (arithmetic; no other such word was run). Whether anything is allocated there is NOT tested.
+- **Traps.** (a) The first deopt check read 0 against 0 with a control that never fired, so it meant nothing (survey
+  statement, README.md). (b) A warm-up that reaches TurboFan hides the Maglev window: in dy.log form 1's deopt is gone
+  at 20 or more warm-up steps under default flags and stays with `--no-turbofan`. (c) A boxing control that writes one
+  slot twice can lose its first store: with both stores inlined into one TurboFan body, Node 22, 24 and 26 read 16 for
+  32, or 0 for 16 (Node 18 and 20 read in full): write a ring. (d) A boxing control with a loop-constant argument can
+  box once per loop (0.0008 B/op on Node 24 with `--no-turbofan`, 16 in the other flag sets and Nodes): read the
+  argument from memory. (e) A bit-by-bit reference that allocates voids the GC check of the code it checks. (f) The
+  new_space read cost is not the same in a calibration loop and between two chunks (48 B on Node 22.23.5): a small
+  negative steady reading is the read, not the code. Source of (c) to (f): burst be, `.handoff/be/PREREG.md` V-3, V-7,
+  V-1, V-13; first-pass rows in `.handoff/evidence/be/out/v1-r*/` ((f): the read costs in review/numbers.txt).
+- **CLOSED (burst be, 2026-12-30).** Raised by dy.log: 1.8.0 on the `top` input (sets {31, 63} and {31, 32}) read
+  overflow deopts on Node 24.22.3 only (rows `v24.22.3 top a`: up to 9 by default, 0 from 160 warm-up steps; 11 with
+  `--no-turbofan`). 1.8.0 deopts on Node 24.22.3 when popcnt32's first line leaves int32 (bit 31 set, bit 30 clear,
+  about a quarter of random words), in Maglev code, once per function (in the reviewer's runs one calling loop twice),
+  at every signed popcount site; Node 18.20.8, 20.20.2, 22.23.5 and 26.8.2 read 0 overflow deopts there. Steady state
+  after it, in optimized code: 0 B/op (below the 0.1 bar) on all five (control 16 to 32); rows with no optimizing tier
+  (Node 22.23.5 `--no-turbofan`) carry no verdict. The deopt costs a one-off allocation while the code is unoptimized:
+  FastBit64.count median 23536 B, max 35200 B (9 runs, default flags, 5 warm-up steps of 200 calls); with no trigger
+  200 to 1376 B (FastBit64.count, 9 runs, all warm-up lengths); all signed popcount sites, max 94872 B (93 runs). It
+  can also come after warm-up, when a fresh caller reaches the method's own Maglev code (Node 24, 400 warm-up steps in
+  the first caller: 4 of 13 lanes, up to 27552 B, one run each, reviewer's run). `| 0` on that line does not remove the deopt;
+  two forms that stay inside int32 do, at 24 to 38 B more bytecode in popcnt32 (probed on private copies, not timed,
+  not applied). Maintainer ruling 2026-12-30: accept the one-off allocation, no engine change (Q-c6-1 a); no Node
+  download, so Node 22.0 to 22.8 and Node 23 stay "not tested" (Q-c6-2 a; the local 22.23.5 has no Maglev). NOT
+  tested: Node 22.0 to 22.8, Node 23, x64, d8. Evidence `.handoff/evidence/be/`, `.handoff/be/PROPOSAL-c6-close.md`.
 - **Not run.** Form 1: the slots and mask-match loops on Node 22 and 24 (Node 26 only: 0.826 FASTER and 0.982 no
   difference, ab-3.log, host PRELIMINARY load1 3.00). Form 2: no test file, torture, T6 or d8 run is recorded. The
   full suite: neither form.
@@ -291,6 +316,11 @@ cross-platform half.
   (9841d1c). REPORTED; darwin arm64, one CPU type; timing 16 interleaved rounds, 2026-12-29 UTC. Untimed, host
   PRELIMINARY: untimed.log (load1 2.42; byte counts on node v26.8.2) and ledger.log (load1 5.99, node v26.8.2),
   2026-12-29 UTC; dy.log (load1 4.02) and tr.log (load1 2.66) state no date (survey: 2026-12-29).
+  Burst be (the CLOSED bullet, traps (c) to (f), A8's Scope): `.handoff/evidence/be/` (out/numbers.txt,
+  out/judge-all.txt, out/r*/table.txt, out/v1-r*/table.txt, out/r5/; review/numbers.txt, review/recheck2.txt), rules in
+  `.handoff/be/PREREG.md`; private copies of 1.8.0 (ca3c360f) at 807b66b. REPORTED, untimed; darwin arm64, one CPU
+  type; Node 18.20.8, 20.20.2, 22.23.5, 24.22.3, 26.8.2; 2026-12-30 UTC; host PRELIMINARY (load1 2.45 to 7.01 per rung,
+  PROV.txt; the reviewer's fresh-caller run load1 7.55).
 - **Law.** 3, 12.
 - **Gate.** None (declined). Reopen with a form that adds no new deopt AND is not slower in the big, mixed and
   slots loops on Node 22, 24 and 26 (README.md). See also A6.
