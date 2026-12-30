@@ -48,7 +48,7 @@ them; a number with no date / host / run count there carries none here either, a
    place. No bare numeric field declarations; a source pin enforces it. *(B10, C7)*
 3. **A gate that cannot fail is not a gate.** Every gate needs a must-fail control that
    fails for its own reason (an `expect` pattern), and a coverage floor counted in events, not
-   time, so it cannot pass by missing the thing it tests. *(A10, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, B28, B29, C7, C9, C14)*
+   time, so it cannot pass by missing the thing it tests. *(A10, A11, A12, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, B28, B29, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
    layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26, B29)*
@@ -69,7 +69,7 @@ them; a number with no date / host / run count there carries none here either, a
 11. **Every refusal names a kill criterion before coding.** A member with no real consumer or
     recipe is rejected into this ledger, not shipped. *(A1, A2, A3)*
 12. **An outside claim about the JIT is a hypothesis until `--trace-deopt` or `%DebugPrint`
-    shows it on this engine.** The audit's `rank(31)` deopt did not reproduce. *(A8, B3)*
+    shows it on this engine.** The audit's `rank(31)` deopt did not reproduce. *(A8, A12, B3)*
 13. **Measured numbers enter docs from a run log of this cycle.** A control count came from a
     handoff note ("45", registry had 44) and a REPORTED cost cited a gitignored path; both were
     rejected in review. *(B17)*
@@ -163,6 +163,7 @@ cross-platform half.
 - **Root cause.** V8 14.6 inlines a body only under 460 B, and one loop's inlining shares a 920 B cumulative budget (RESEARCH 18.1, p5-inline.out); bytes in a hot body are the cost.
 - **Evidence.** 149bbda, `RESEARCH.md` section 18.1 "Inlining (REPORTED, V8 14.6, limit 460 B)".
 - **Law.** Bytes in a hot body (suite law); see also 1.
+- **See also.** A12 (one merged 64-bit popcount, declined).
 - **Gate.** `test/FastBit64Kernels.test.mjs`; T6 `--no-turbo-inlining` child
   (`test/torture/t6-fb64-noinline.mjs`, C8).
 
@@ -226,6 +227,73 @@ cross-platform half.
 - **Gate.** None yet (no source changed). The PROPOSAL's section 5 gate list (an int32 row per mutator, T6 with a
   `--no-turbo-inlining` child and a `>>> 0` must-fail control) is the planner's input once Q-GATE is ruled. Reopen
   (1) only with a FastBit1024 that drops its O(1) size; (2) with a consumer for in-place FastBit1024 algebra.
+
+### A11. `const` helpers in FastBit64 (2026-12-29)
+
+- **What happened.** A survey declared the shared helpers (`ctz32`, `popcnt32`, `select32`, `upTo`) as module
+  `const` arrows in a private copy of 1.8.0. No library change. TurboFan then drops a call-target check and the
+  code shrinks (probe/untimed.log, count / rank / select / countRange / nextSetBit optimized bytes, Node 22.23.5:
+  400 -> 356, 468 -> 424, 680 -> 616, 524 -> 460, 428 -> 384; Node 24.22.3: 368 -> 332, 436 -> 400, 656 -> 584,
+  492 -> 436, 396 -> 360; `has` the same on both; 27.0.0-alpha: no difference in all six). The log names the check
+  `WrongCallTarget` on Node 24. But the bytecode gains TDZ hole checks (probe/led.log, Node v26.8.2: rank
+  107 -> 109, countRange 187 -> 191, select 117 -> 121, addRange 175 -> 177) and countRange was SLOWER: median
+  ratio 1.043, on the slow side in 16 of 16 rounds (probe/ab.log). The other timed kernels showed no difference
+  (medians 0.992 to 1.005; the two null kernels read 0.986 and 1.007; largest identical-copy offset 1.24%). Three
+  of 306 tests fail on the variant, in
+  FastBit64Kernels, FastBit64Parity161 and WordOps18 (probe/untimed.log); that all three are source-shape pins is
+  the survey's statement (README.md).
+- **Root cause.** Why countRange is slower: OPEN. Its timed loop inlines the same popcnt32 and upTo calls in
+  both builds (probe/led.log). Why a `function` binding keeps the check is not proven either.
+- **Trap.** The first timed run is VOID (probe/ab-1-void.log): the slowed control multiplied by a number and its
+  inverse (README.md) and was not slower. In the valid run it is SLOWER on the five popcnt32 kernels
+  (1.126 to 1.425).
+- **Evidence.** `.handoff/evidence/bd/survey/` (README.md; probe/ab.log, ab.mjs, ab-1-void.log, led.log, led.sh,
+  untimed.log). 1.8.0 = FastBit32.js sha256/8 ca3c360f (9841d1c). REPORTED; darwin arm64, one CPU type. Timing: 16
+  interleaved rounds on node v26.8.2, 2026-12-29, host PRELIMINARY (load1 4.25). Untimed, host PRELIMINARY: led.log
+  (node v26.8.2, 2026-12-29, load1 3.21); untimed.log (load1 3.77; states no date, and no Node version for the test
+  run; survey: 2026-12-29).
+- **Law.** 3; bytes in a hot body (suite law).
+- **Gate.** None (declined). Reopen with: the countRange slowdown explained or gone under the same pre-fixed
+  rule on Node 22, 24 and 26, the three pins re-ruled, and the full suite, torture, T6 and d8 run on the variant
+  (none of torture, T6, d8 or the full suite was run).
+
+### A12. One merged 64-bit popcount for both FastBit64 words (2026-12-29)
+
+- **What happened.** A survey tried one helper counting both words, used by count, rank, countRange, countMasked
+  and symmetricDifferenceSize, on private copies of 1.8.0. No library change. Both forms are declined.
+  - Form 1 (merge at the 4-bit step, popcnt64 166 B against popcnt32 96 B; probe/pc64/untimed.log). Faster on the five
+    method lanes that use it on Node 22.23.5 / 24.22.3 / 26.8.2 (ab-2-node22 / 24 / 26.log, host QUIET; median ratios:
+    count 0.952 / 0.952 / 0.948, rank 0.947 / 0.946 / 0.930, countRange 0.941 / 0.935 / 0.939, countMasked 0.954 /
+    0.949 / 0.944, symDiffSize 0.944 / 0.949 / 0.944; no lane SLOWER). But the merged sum can exceed int32 and adds an
+    "overflow" deopt in Maglev code on Node 24 and 26 where 1.8.0 has 0 on the same (`full`) input (dy.log: a = 1.8.0,
+    m = form 1, dc = the control): Node 26.8.2 m reads 1, Node 24.22.3 m reads 1 by default and 9 with
+    `--no-turbofan`; Node 22.23.5 reads 0.
+  - Form 2 (merge at the byte step, m2, 173 B, sums stay Smi; ledger.log). On `full` input no overflow deopt on
+    the three Nodes, and on `top` input none that 1.8.0 lacks (dy.log). But SLOWER in three loops on Node 24
+    (ab-4-node24.log): big64 1.169, mixed64 1.112, slots 1.486, each on the slow side in 16 of 16 (mixed64 14 of
+    16) rounds. Node 22 and 26 had no SLOWER lane (ab-4-node22 / 26.log). All three form-2 runs are host
+    PRELIMINARY (load1 3.16 to 4.02).
+- **Root cause.** Form 1: the sum leaves int32. Form 2 on Node 24: OPEN, cause unknown; the slots loop inlines
+  the same methods in all three builds (tr.log), so the survey rules out the inlining budget there.
+- **Traps.** (a) The first deopt check read 0 against 0 with a control that never fired, so it meant nothing
+  (survey statement, README.md). (b) A warm-up that reaches TurboFan hides the Maglev window: in dy.log form 1's
+  deopt is gone at 20 or more warm-up steps under default flags and stays with `--no-turbofan`.
+- **OPEN.** 1.8.0 itself shows overflow deopts on Node 24 on the `top` input (sets {31, 63} and {31, 32} after a
+  sparse warm-up; dy.log rows `v24.22.3 top a`: 9, 9, 9, 9, 7 at 5 to 80 warm-up steps and 0 from 160 by default; 11
+  at every step with `--no-turbofan`; Node 22 and 26 rows read 0). The survey words this as "only bit 31 / 63"; the
+  trigger can be wider: popcnt32's first line leaves int32 for every word with bit 31 set and bit 30 clear
+  (arithmetic; no other such word was run). Whether anything is allocated there is NOT tested.
+- **Not run.** Form 1: the slots and mask-match loops on Node 22 and 24 (Node 26 only: 0.826 FASTER and 0.982 no
+  difference, ab-3.log, host PRELIMINARY load1 3.00). Form 2: no test file, torture, T6 or d8 run is recorded. The
+  full suite: neither form.
+- **Evidence.** `.handoff/evidence/bd/survey/` (README.md; probe/pc64/ab-2-node*.log, ab-3.log, ab-4-node*.log,
+  dy.log, dy.sh, dy.mjs (the dy.log inputs), tr.log, untimed.log, ledger.log). 1.8.0 = FastBit32.js sha256/8 ca3c360f
+  (9841d1c). REPORTED; darwin arm64, one CPU type; timing 16 interleaved rounds, 2026-12-29 UTC. Untimed, host
+  PRELIMINARY: untimed.log (load1 2.42; byte counts on node v26.8.2) and ledger.log (load1 5.99, node v26.8.2),
+  2026-12-29 UTC; dy.log (load1 4.02) and tr.log (load1 2.66) state no date (survey: 2026-12-29).
+- **Law.** 3, 12.
+- **Gate.** None (declined). Reopen with a form that adds no new deopt AND is not slower in the big, mixed and
+  slots loops on Node 22, 24 and 26 (README.md). See also A6.
 
 ---
 
@@ -773,6 +841,16 @@ cross-platform half.
   child report `timed out` first; the two `test/OptStatusLayout.test.mjs` spawns assert `childReason` (fixed 60 s
   cap). `FASTBIT_TEST_CAP_MS` can shorten the T6 / T7 caps, never lengthen them; a malformed value makes T7 say
   `child not started: ...` and makes the T6 lanes throw a RangeError that their callers report as a lane line.
+- **2026-12-30, cap kill signal (ruling D-ba-1).** The four lane caps (d8, FB32 / FB64 noinline, T7 frame-pin) kill
+  with SIGKILL. The default SIGTERM can be ignored, and such a child outlived its cap: on the b3bcfe8 lanes, with a
+  1500 ms cap and a child life of 12000 ms, the lane returned after 12046 ms (node child) and 12202 ms (fake d8) (one
+  run, load1 2.33 at start). Two rows run a child that ignores SIGTERM and bound the wall; three rows check that a
+  SIGKILL before the cap does not read as a timeout. `killSignal` dropped at any one of the four sites turns at least
+  one row red. Outside the ruling, still SIGTERM: the caps in controls-runner.mjs and
+  `test/OptStatusLayout.test.mjs`. Review r1 caught a row that pinned the T7 child's stderr as empty: Node 20 / 22
+  print a flag warning there under `--jitless`, so the row was red on them; proofs on one Node version do not cover
+  an engine-printed line. Evidence `.handoff/evidence/bd/capkill/` (old.log, new.log, m-*.log on Node v26.8.2; r2/ on
+  macOS v18 (T7 rows skip), v20, v22, v26 and Ubuntu v22, v24); approved snapshot `.handoff/approved/capkill/`.
 - **Review lesson.** The first hang rows checked only the message, which the lane prints from the same variable, so a
   mutant that left the default constant in the `spawnSync` call passed. The rows now also bound the wall time (30 s),
   and that mutant is red at all four spawn sites.
@@ -812,7 +890,7 @@ cross-platform half.
 - **Law.** 3, 4, 5.
 - **Gate.** control `fb1024-d8-unoptimized` (57 -> 58 named controls; d8 controls 1 -> 2; named SKIP without a
   pointer-compressed d8); `test/Fb1024D8.test.mjs` (20 tests); 5 rows in `test/GrandchildTimeout.test.mjs` (21 tests
-  in all); the 58 pin in `test/FastBit64TortureQA.test.mjs`.
+  in all then, 26 since 2026-12-30, B28); the 58 pin in `test/FastBit64TortureQA.test.mjs`.
 
 ---
 
@@ -978,24 +1056,38 @@ cross-platform half.
 - **Evidence.** 9774b7d (commit message: mutants M-S1, M-S2, M-S2b pass HEAD's rows and fail the new ones);
   lite-utils #181 (a kill token must not come from a broken run), #198 (a substring check accepted another failing
   phase: anchor to the phase) and #199 (observe the real effect, not only status and timing).
+  2026-12-30: the PerfNightly `--bogus` row now checks its reason line and a named 60 s cap (before, a crash that
+  also exits 3 passed: `.handoff/evidence/bd/b2/02-a1-*.log`; built on b3bcfe8, approved snapshot
+  `.handoff/approved/g3b2b3/`).
 - **Law.** 3; lite-utils laws 2 and 6.
-- **Gate.** `test/SoakLane.test.mjs` reason rows; `test/ControlsExpect.test.mjs` A1, A3, A4, C4-C6.
+- **Gate.** `test/PerfNightly.test.mjs` "A1 entry point"; `test/SoakLane.test.mjs` reason rows;
+  `test/ControlsExpect.test.mjs` A1, A3, A4, C4-C6.
 
 ### C15. Private scratch dirs (burst ay)
 
 - **What happened.** The two SoakLane `mkdtemp` scratch dirs were never removed (2 `soak-test-*` dirs left per run).
-  9774b7d removes them in `finally` (2 -> 0). The af2 mutant runners still have this class of work pending
-  (G3-B2); not done here.
-- **Evidence.** 9774b7d; lite-utils LEDGER law 10 and #60 (a private `mktemp -d` per lane).
+  9774b7d removes them in `finally` (2 -> 0). 2026-12-30: both af2 runners make a private `mkdtemp` dir per run
+  under an existing PARENT (`AF2_SCRATCH` / `AF2_MUT_ROOT`, default the OS temp dir) and remove it in `finally`;
+  a missing parent fails closed; af2-mutants throws the job error before its left-over check, so an anchor
+  failure is no longer masked.
+- **Evidence.** 9774b7d; `.handoff/evidence/bd/b2/` (02-summary.txt, 02-e1-new.log, 02-e2-new.log, 02-e2-b3bcfe8.log),
+  `.handoff/bd/PLAN-g3-delta.md`, built on b3bcfe8, approved snapshot `.handoff/approved/g3b2b3/`; lite-utils LEDGER
+  law 10 and #60 (a private `mktemp -d` per lane).
 - **Law.** lite-utils law 10.
-- **Gate.** `test/SoakLane.test.mjs` (finally rmSync). Process for the af2 runners until G3-B2 lands.
+- **Gate.** `test/SoakLane.test.mjs` (finally rmSync); `test/HarnessHygiene.test.mjs` R1, R2 (census) and R4-R6
+  (behaviour). Limits: af2-mutants' own cleanup has no `npm test` gate (it needs the archived frozen set; its
+  evidence is the one-off runs 02-e1-new.log / 02-e2-new.log / 02-e2-b3bcfe8.log), R2 is per file, and a signal
+  kill skips the `finally`.
 
 ### C16. A doc names only gates that exist (burst ay, G3 review r1)
 
 - **What happened.** The reviewer found a forward claim in a ci.yml comment sentence that named HarnessHygiene R3,
-  a gate not yet written. The sentence was removed; the comment keeps only the 10-pin list (9774b7d).
-- **Evidence.** `.handoff/ay/PLAN-G3.md` :27 (the sentence) and ADDENDUM A1 (dropped after G3-B1 review r1); it
-  never landed: 9774b7d's ci.yml comment carries only the 10-pin list.
+  a gate not yet written. The sentence was removed; 9774b7d's comment carried only the 10-pin list. 2026-12-30:
+  the sentence is back, because its gate now exists (`test/HarnessHygiene.test.mjs` R3).
+- **Evidence.** `.handoff/ay/PLAN-G3.md` :27 (the sentence) and ADDENDUM A1 (dropped after G3-B1 review r1, to come
+  back in the same batch as R3); it did not land in 9774b7d, whose ci.yml comment carries only the 10-pin list.
+  2026-12-30: `.handoff/evidence/bd/b3/ba479b1-ci-r3.log` (R3 red on ba479b1's ci.yml) and
+  `.handoff/evidence/bd/r1/final/HarnessHygiene.log` (R3 green); approved snapshot `.handoff/approved/g3b2b3/`.
 - **Law.** No section-0 law states it yet (13 covers measured numbers only): a doc names only gates that exist.
 - **Gate.** Process (reviewer doc-truth pass).
 
@@ -1083,6 +1175,21 @@ cross-platform half.
   timing was taken, the quiet lock was BUSY.)
 - **Evidence.** `RESEARCH.md` section 18.1 "Not measured: timing"; 767a45b.
 - **Reopen with.** A quiet-lock run.
+
+### D7. `var` for the module constants read by the image methods
+
+- **What.** Bytes in reserve for `FastBit64.loadFrom` under the 460 B inline limit. Declaring `FB1024_IMG_TAG`,
+  `FB1024_IMG_MASK`, `fb1024TaLength` and `fb1024TaTag` with `var` removes their TDZ hole checks (probe/led.log,
+  bytecode, `const` as in 1.8.0 -> `var`): FastBit64 loadFrom 453 -> 445 (4 -> 0 checks), saveInto 192 -> 186;
+  FastBit1024 loadFrom 725 -> 717, saveInto 254 -> 248. Number literals add nothing more (probe/lit.log: 446 /
+  185 / 718 / 250, within 2 B of `var`).
+- **Why parked.** The survey (README.md) calls it not worth making now because the methods are cold (the source marks
+  FastBit64 `loadFrom` COLD; `saveInto` carries no such mark). Tests, d8 and timing were not run on the variant
+  (survey statement, README.md).
+- **Evidence.** `.handoff/evidence/bd/survey/` (README.md; probe/led.log, led.sh, lit.log). REPORTED; darwin arm64,
+  one CPU type; untimed, node v26.8.2, 2026-12-29, host PRELIMINARY (load1 3.21 for led.log; lit.log, load1 3.03,
+  states no date or node version).
+- **Reopen with.** The day loadFrom has to grow.
 
 ---
 
