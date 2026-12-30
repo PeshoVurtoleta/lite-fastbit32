@@ -184,7 +184,8 @@ function describeSurvivors(kctx) {
 // any fail line of the child's run().
 export const FRAME_PIN_FLAGS = ['--jitless'];
 const LANE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4', ...FRAME_PIN_FLAGS];
-// The child's default cap; FASTBIT_TEST_CAP_MS can only shorten it (tightCap).
+// The child's default cap; FASTBIT_TEST_CAP_MS can only shorten it (tightCap);
+// the cap kills with SIGKILL (a child can ignore SIGTERM).
 // Generous: the clean child takes a few seconds on an idle host.
 const LANE_TIMEOUT_MS = 300000;
 export function framePinLane(ctx, target = fileURLToPath(import.meta.url)) {
@@ -197,7 +198,7 @@ export function framePinLane(ctx, target = fileURLToPath(import.meta.url)) {
     delete env.TORTURE_SOAK_CYCLES;
     delete env.TORTURE_CONTROL;
     const t0 = Date.now();
-    const r = spawnSync(process.execPath, [...LANE_FLAGS, script, target], { env, encoding: 'utf8', timeout: capMs, maxBuffer: 1 << 24 });
+    const r = spawnSync(process.execPath, [...LANE_FLAGS, script, target], { env, encoding: 'utf8', timeout: capMs, killSignal: 'SIGKILL', maxBuffer: 1 << 24 });
     const wallMs = Date.now() - t0;
     const m = { flags: false, segLive: null, fails: null, wallMs };
     ctx.measures.t7FramePinLane = m;

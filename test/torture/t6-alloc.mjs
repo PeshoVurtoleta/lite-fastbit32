@@ -604,7 +604,8 @@ async function measureSmallK(h, fn, base, K) {
 // when d8 hit the cap, did not start, was killed or exited non-zero (its partial
 // counts are dropped); else { counts: { <window>: scavenges }, results: the
 // RESULT lines, status: the `STATUS ` lines (az-d8), tail }. The cap is 60000 ms;
-// FASTBIT_TEST_CAP_MS can only shorten it (tightCap). maxBuffer is 64 MiB: at the
+// FASTBIT_TEST_CAP_MS can only shorten it (tightCap); the cap kills with SIGKILL (a
+// child can ignore SIGTERM). maxBuffer is 64 MiB: at the
 // 1 MiB default a run with very many Scavenge lines would end as a spawn error
 // instead of a verdict. `flags` go after the four GC flags and before the script
 // (both lanes pass --allow-natives-syntax); `args` (script arguments, d8's global
@@ -619,7 +620,7 @@ export function d8Lane(script, flags, args = []) {
     const path = fileURLToPath(new URL(script, import.meta.url));
     const argv = ['--expose-gc', '--trace-gc', '--min-semi-space-size=1', '--max-semi-space-size=1', ...flags, path];
     if (args.length > 0) argv.push('--', ...args);
-    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: capMs, maxBuffer: 1 << 26 });
+    const r = spawnSync(bin, argv, { encoding: 'utf8', timeout: capMs, killSignal: 'SIGKILL', maxBuffer: 1 << 26 });
     const out = (r.stdout || '') + (r.stderr || '');
     const tail = out.split('\n').filter((l) => l && !l.includes('Scavenge') && !l.startsWith('STATUS ') && !l.startsWith('V8 is running with developer-only features')).slice(-3).join(' | ');
     const why = childReason(r, capMs);
@@ -1011,7 +1012,8 @@ async function fb64Lanes(ctx, fails, baseline, bop, bopOpts) {
 // FB64_VARIANT; the child must report back exactly that variant.
 const FB64_NOINLINE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
 // The default cap of the FB64 and FB32 noinline children; FASTBIT_TEST_CAP_MS can
-// only shorten it (tightCap). Generous: a child takes ~5 s on an idle host.
+// only shorten it (tightCap); the cap kills with SIGKILL (a child can ignore SIGTERM).
+// Generous: a child takes ~5 s on an idle host.
 const FB64_NOINLINE_TIMEOUT_MS = 180000;
 const num = (x) => (typeof x === 'number' ? x : NaN);
 
@@ -1026,6 +1028,7 @@ export function fb64NoinlineLane(ctx, fails) {
         env: { ...process.env, FB64_VARIANT: variant },
         encoding: 'utf8',
         timeout: capMs,
+        killSignal: 'SIGKILL',
         maxBuffer: 1 << 24
     });
     const wallMs = Date.now() - t0;
@@ -1114,6 +1117,7 @@ export function fb32NoinlineLane(ctx, fails, target = LIB_PATH) {
         env,
         encoding: 'utf8',
         timeout: capMs,
+        killSignal: 'SIGKILL',
         maxBuffer: 1 << 24
     });
     const wallMs = Date.now() - t0;
