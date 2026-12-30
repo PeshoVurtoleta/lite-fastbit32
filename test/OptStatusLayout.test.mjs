@@ -12,10 +12,11 @@
 //         forced TurboFan 0x29, interpreted 0x41, marked-for-opt 0xc1,
 //         after deopt 0x41, Maglev 0x19
 //   [C] CI run 42066992411: forced TurboFan 0x51 on V8 11.3 (Node 20.20.2).
-// No row depends on wall time or host load.
+// No row depends on wall time or host load, except the cap row (last describe).
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { decodeStatusLayout, normalizeStatus } from './torture/harness.mjs';
 import { childReason } from './witness/child-cap.mjs';
 
@@ -88,21 +89,7 @@ describe('live layout detection (child, --allow-natives-syntax)', () => {
     it('optimizationUnavailable() === null and a forced probe normalizes to TurboFan',
         { skip: V8_MAJOR < 11 ? 'V8 ' + process.versions.v8 + ' < 11 (Node 18 leg): no opt-status layout for this V8 (torture skips T6 below V8 14, CI-5; CI runs no torture on node 18)' : false },
         () => {
-            const env = { ...process.env };
-            delete env.NODE_OPTIONS;
-            const r = spawnSync(process.execPath, ['--allow-natives-syntax', '--input-type=module', '-e', CHILD], {
-                env,
-                encoding: 'utf8',
-                timeout: CHILD_CAP_MS
-            });
-            const why = childReason(r, CHILD_CAP_MS);
-            assert.strictEqual(why, '', 'child ' + why + '; stderr: ' + String(r.stderr).slice(0, 600));
-            const line = r.stdout.trim().split('\n').pop();
-            let out;
-            try { out = JSON.parse(line); } catch (e) {
-                assert.fail('child printed no JSON (status ' + r.status + '); stderr: ' + r.stderr.slice(0, 600));
-            }
-            const ctx = ' child: ' + line;
+            const { r, out, ctx } = runChild(['--allow-natives-syntax'], CHILD);
             assert.strictEqual(out.why, null, 'optimizationUnavailable() must be null on V8 ' + process.versions.v8 + ctx);
             assert.notStrictEqual(out.layout, null, 'natives unavailable' + ctx);
             assert.ok(out.layout.shift === 0 || out.layout.shift === 1, 'layout must be 0 or 1' + ctx);
@@ -116,10 +103,15 @@ describe('live layout detection (child, --allow-natives-syntax)', () => {
 const LIVE_SKIP = V8_MAJOR < 11 ? 'V8 ' + process.versions.v8 + ' < 11 (Node 18 leg): no opt-status layout for this V8 (torture skips T6 below V8 14, CI-5; CI runs no torture on node 18)' : false;
 const PINS = ['--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
 
-function runChild(flags, code) {
+// The one spawn of this file: the raw result, killed with SIGKILL at the cap (a child can ignore SIGTERM).
+function spawnChild(flags, code, cap = CHILD_CAP_MS) {
     const env = { ...process.env };
     delete env.NODE_OPTIONS;
-    const r = spawnSync(process.execPath, [...flags, '--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: CHILD_CAP_MS });
+    return spawnSync(process.execPath, [...flags, '--input-type=module', '-e', code], { env, encoding: 'utf8', timeout: cap, killSignal: 'SIGKILL' });
+}
+
+function runChild(flags, code) {
+    const r = spawnChild(flags, code);
     const why = childReason(r, CHILD_CAP_MS);
     assert.strictEqual(why, '', 'child ' + why + '; stderr: ' + String(r.stderr).slice(0, 600));
     const line = r.stdout.trim().split('\n').pop();
@@ -186,5 +178,40 @@ describe('fail closed (child rows)', () => {
         assert.ok(out.minor > 0, 'watcher saw no scavenge: the DEP0152 check would be vacuous' + ctx);
         assert.ok(!/DEP0152/.test(r.stderr), 'stderr carries DEP0152: ' + r.stderr.slice(0, 400));
         assert.strictEqual(r.status, 0, 'child exit' + ctx);
+    });
+});
+
+// ---- the cap kills a child that ignores SIGTERM ----------------------------
+// Armed = SIGTERM ignored and survived once. The child ends by itself after its
+// life, so a cap that does not kill it shows as wall >= life and leaves no orphan.
+const ignoresTerm = (life) => `
+import { writeSync } from 'node:fs';
+process.on('SIGTERM', () => {});
+process.kill(process.pid, 'SIGTERM');
+writeSync(1, 'armed');
+Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ${life});
+process.exit(0);
+`;
+
+describe('child cap', () => {
+    it('a child that ignores SIGTERM is killed at the cap', (t) => {
+        // rungs of [cap, child life] ms; the second runs only when the child was capped before it was armed
+        for (const [cap, life] of [[1500, 12000], [6000, 18000]]) {
+            const t0 = performance.now();
+            const r = spawnChild([], ignoresTerm(life), cap);
+            const ms = performance.now() - t0;
+            assert.ok(ms < life, 'the child outlived the ' + cap + ' ms cap: wall ' + ms.toFixed(0) + ' ms, child life ' + life + ' ms');
+            assert.strictEqual(childReason(r, cap), 'timed out after ' + cap + ' ms (killed by SIGKILL)');
+            if (r.stdout === 'armed') {
+                assert.throws(() => process.kill(r.pid, 0), { code: 'ESRCH' }, 'capped child ' + r.pid + ' must be gone');
+                return;
+            }
+            t.diagnostic('not armed: the child was capped at ' + cap + ' ms before it ignored SIGTERM');
+        }
+        assert.fail('coverage: the child was never armed, not even at a 6000 ms cap');
+    });
+    it('this file has one spawn site (spawnChild)', () => {
+        const needle = 'spawnSync' + '(';
+        assert.strictEqual(readFileSync(new URL(import.meta.url), 'utf8').split(needle).length - 1, 1);
     });
 });

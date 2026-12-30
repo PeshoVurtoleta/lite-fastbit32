@@ -110,6 +110,7 @@ const V8_MAJOR = Number(process.versions.v8.split('.')[0]);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RUNNER = join(HERE, 'torture', 'controls-runner.mjs');
 const FIXTURE = join(HERE, 'fixtures', 'grandchild-crash.cjs');
+const HANG = join(HERE, 'fixtures', 'hang.cjs');
 const TORTURE_FLAGS = ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4'];
 const OLD_V8 = V8_MAJOR < 11 ? 'V8 ' + process.versions.v8 + ' < 11 (Node 18 leg): torture needs Node 20+' : false;
 const OLD_T6 = V8_MAJOR < 14 ? 'V8 ' + process.versions.v8 + ' < 14: T6 does not run here (CI-5 floor)' : false;
@@ -378,7 +379,15 @@ describe('A4 census', () => {
 
 // ---------------------------------------------------------------------------
 // A2 runner cap (V8 >= 11): soak-stash cannot finish in 2000 ms.
+// The two mapper-dedup rows run on every Node: a --require hook stops the child
+// before torture.mjs starts. mapper-dedup is T4 only (no d8, no nodeFlags), so the
+// runner never skips it, and an unhooked child ends by itself.
 // ---------------------------------------------------------------------------
+function runHooked(dir, body, env) {
+    const hook = join(dir, 'hook.cjs');
+    writeFileSync(hook, "if (process.env.TORTURE_CONTROL === 'mapper-dedup') {\n" + body + '\n}\n');
+    return capped([...TORTURE_FLAGS, RUNNER, 'mapper-dedup'], childEnv({ NODE_OPTIONS: '--require=' + JSON.stringify(hook), ...env }), 60000);
+}
 describe('A2 controls-runner cap', () => {
     it('FASTBIT_CONTROL_CAP_MS=2000 soak-stash -> named "timed out after 2000 ms -> BAD", exit 1, wall < 15000', { skip: OLD_V8, timeout: 130000 }, () => {
         const t0 = Date.now();
@@ -395,6 +404,40 @@ describe('A2 controls-runner cap', () => {
             assert.match(r.stderr, /FASTBIT_CONTROL_CAP_MS/);
         });
     }
+    it('a control child that ignores SIGTERM is killed at the cap: named timeout, exit 1, wall < child life', { timeout: 130000 }, (t) => {
+        const dir = mkdtempSync(join(tmpdir(), 'fb-cap-kill-'));
+        try {
+            // rungs of [cap, child life] ms; the second runs only when the child was capped before it was
+            // armed (SIGTERM ignored and survived once). The child ends by itself after its life, so a cap
+            // that does not kill it shows as wall >= life and leaves no orphan.
+            for (const [cap, life] of [[1500, 12000], [6000, 24000]]) {
+                const armed = join(dir, 'armed-' + cap + '.pid');
+                const t0 = performance.now();
+                const r = runHooked(dir, 'require(' + JSON.stringify(HANG) + ');',
+                    { FASTBIT_CONTROL_CAP_MS: String(cap), HANG_IGNORE_TERM: '1', HANG_MS: String(life), HANG_PIDFILE: armed });
+                const ms = performance.now() - t0;
+                assert.ok(ms < life, 'the child outlived the ' + cap + ' ms cap: wall ' + ms.toFixed(0) + ' ms, child life ' + life + ' ms; ' + childDiag(r));
+                assert.match(r.stderr, new RegExp('^\\[control mapper-dedup\\] timed out after ' + cap + ' ms -> BAD$', 'm'), childDiag(r));
+                assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
+                if (existsSync(armed)) {
+                    const pid = Number(readFileSync(armed, 'utf8'));
+                    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'capped child ' + pid + ' must be gone');
+                    return;
+                }
+                t.diagnostic('not armed: the child was capped at ' + cap + ' ms before it ignored SIGTERM');
+            }
+            assert.fail('coverage: the child was never armed, not even at a 6000 ms cap');
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+    it('a control child that dies by SIGKILL before the cap is "killed by signal SIGKILL", not a timeout', { timeout: 70000 }, () => {
+        const dir = mkdtempSync(join(tmpdir(), 'fb-cap-kill-'));
+        try {
+            // the bounded wait only keeps torture.mjs from starting first
+            const r = runHooked(dir, "process.kill(process.pid, 'SIGKILL');\nAtomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);", {});
+            assert.match(r.stderr, /^\[control mapper-dedup\] killed by signal SIGKILL -> BAD$/m, childDiag(r));
+            assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
 });
 
 // ---------------------------------------------------------------------------

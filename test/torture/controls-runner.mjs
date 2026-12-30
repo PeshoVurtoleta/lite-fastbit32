@@ -25,8 +25,9 @@
 // "[control <name>] timed out after <cap> ms -> BAD" (that control's cap), any
 // other spawn error "spawn error <code>", a signal death "killed by signal <S>"
 // -- all BAD, never ok (U1, U2). The does-not-exist probe gets the same checks
-// under CONTROL_CAP_MS (or the override). The cap SIGTERMs
-// the torture.mjs child only; a grandchild it spawned is not group-killed.
+// under CONTROL_CAP_MS (or the override). The cap kills
+// the torture.mjs child with SIGKILL (a child can ignore SIGTERM); a grandchild
+// it spawned is not group-killed.
 //
 // node --allow-natives-syntax --expose-gc --min-semi-space-size=4 --max-semi-space-size=4 test/torture/controls-runner.mjs [name ...]
 // With control names as arguments only those run (an unknown name exits 2);
@@ -94,6 +95,7 @@ function runControl(name, cap, extra = []) {
         env: { ...process.env, TORTURE_CONTROL: name, TORTURE_FAST: '1' },
         encoding: 'utf8',
         timeout: cap,
+        killSignal: 'SIGKILL',
         maxBuffer: 1 << 26
     });
 }
