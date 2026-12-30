@@ -51,8 +51,8 @@ them; a number with no date / host / run count there carries none here either, a
    time, so it cannot pass by missing the thing it tests. *(A10, A11, A12, B2, B4, B11, B12, B18, B19, B21, B22, B24, B25, B28, B29, C7, C9, C14)*
 4. **Status bits and "it passed" do not prove the thing was measured.** T6 verifies TurboFan
    through `%GetOptimizationStatus`, in both V8 bit layouts, and fails closed on an unknown
-   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26, B29)*
-5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, B28, B29, C13)*
+   layout; an unverified lane fails closed with its reason; where T6 cannot be verified at all (V8 < 14) the tier prints a named SKIP, never a silent pass. *(B2, B8, B9, B24, B26, B29, B30)*
+5. **Fail closed on every unverified state, including the harness.** An empty or one-cell row and a symlinked entry point (B14), a missing coverage floor (B4), a census blind to helpers (B15) and a write before the last validation (B16) each failed open; an unknown V8 bit layout now fails closed (B8). *(B2, B4, B8, B9, B14, B15, B16, B19, B22, B24, B26, B28, B29, B30, C13)*
 6. **Read shared memory once into a local and validate the local.** A restore that validates
    one read and stores another fails open under a concurrent writer. *(B11, B16)*
 7. **Public fields cannot be a brand; a `#private` field is.** The public-field shape answers
@@ -299,13 +299,13 @@ cross-platform half.
   about a quarter of random words), in Maglev code, once per function (in the reviewer's runs one calling loop twice),
   at every signed popcount site; Node 18.20.8, 20.20.2, 22.23.5 and 26.8.2 read 0 overflow deopts there. Steady state
   after it, in optimized code: 0 B/op (below the 0.1 bar) on all five (control 16 to 32); rows with no optimizing tier
-  (Node 22.23.5 `--no-turbofan`) carry no verdict. The deopt costs a one-off allocation while the code is unoptimized:
-  FastBit64.count median 23536 B, max 35200 B (9 runs, default flags, 5 warm-up steps of 200 calls); with no trigger
-  200 to 1376 B (FastBit64.count, 9 runs, all warm-up lengths); all signed popcount sites, max 94872 B (93 runs). It
+  (Node 22.23.5 `--no-turbofan`) carry no verdict. On Node 24.22.3 the deopt costs a one-off allocation while the
+  code is unoptimized: FastBit64.count median 23536 B, max 35200 B (9 runs, default flags, 5 warm-up steps of
+  200 calls); with no trigger 200 to 1376 B (FastBit64.count, 9 runs, all warm-up lengths); all signed popcount sites, max 94872 B (93 runs). It
   can also come after warm-up, when a fresh caller reaches the method's own Maglev code (Node 24, 400 warm-up steps in
-  the first caller: 4 of 13 lanes, up to 27552 B, one run each, reviewer's run). `| 0` on that line does not remove the deopt;
-  two forms that stay inside int32 do, at 24 to 38 B more bytecode in popcnt32 (probed on private copies, not timed,
-  not applied). Maintainer ruling 2026-12-30: accept the one-off allocation, no engine change (Q-c6-1 a); no Node
+  the first caller: 4 of 13 lanes, up to 27552 B, one run each, reviewer's run). `| 0` on that line does not remove
+  the deopt; two forms that stay inside int32 do, at 24 to 38 B more bytecode in popcnt32 (probed on private copies,
+  not timed, not applied). Maintainer ruling 2026-12-30: accept the one-off allocation, no engine change (Q-c6-1 a); no Node
   download, so Node 22.0 to 22.8 and Node 23 stay "not tested" (Q-c6-2 a; the local 22.23.5 has no Maglev). NOT
   tested: Node 22.0 to 22.8, Node 23, x64, d8. Evidence `.handoff/evidence/be/`, `.handoff/be/PROPOSAL-c6-close.md`.
 - **Not run.** Form 1: the slots and mask-match loops on Node 22 and 24 (Node 26 only: 0.826 FASTER and 0.982 no
@@ -317,7 +317,8 @@ cross-platform half.
   PRELIMINARY: untimed.log (load1 2.42; byte counts on node v26.8.2) and ledger.log (load1 5.99, node v26.8.2),
   2026-12-29 UTC; dy.log (load1 4.02) and tr.log (load1 2.66) state no date (survey: 2026-12-29).
   Burst be (the CLOSED bullet, traps (c) to (f), A8's Scope): `.handoff/evidence/be/` (out/numbers.txt,
-  out/judge-all.txt, out/r*/table.txt, out/v1-r*/table.txt, out/r5/; review/numbers.txt, review/recheck2.txt), rules in
+  out/judge-all.txt, out/r*/table.txt, out/v1-r*/table.txt, out/r5/; review/numbers.txt, review/recheck2.txt,
+  review/recheck3.txt), rules in
   `.handoff/be/PREREG.md`; private copies of 1.8.0 (ca3c360f) at 807b66b. REPORTED, untimed; darwin arm64, one CPU
   type; Node 18.20.8, 20.20.2, 22.23.5, 24.22.3, 26.8.2; 2026-12-30 UTC; host PRELIMINARY (load1 2.45 to 7.01 per rung,
   PROV.txt; the reviewer's fresh-caller run load1 7.55).
@@ -843,6 +844,9 @@ cross-platform half.
   fails closed and names it.
 - **Gate.** `test/T6Drain.test.mjs` (live, drain removed, native missing).
 - **2026-12-29.** The same drain went into both d8 scripts, DEFENSIVE only (B29).
+- **2026-12-30.** This drain opened B30. measureBop now drains twice: a job that is pending before the warm loop, such as
+  the poison pass's, is installed by B30's predrain; this drain is for a job started during the warm loop. None was seen
+  there in T6 (`.handoff/evidence/bft/review/lanes-head-*.log`), so the child of `test/T6Drain.test.mjs` starts one.
 
 ### B27. A cut message hid what deviated in a bop-box red (N2, burst bc) -- cause OPEN
 
@@ -857,6 +861,9 @@ cross-platform half.
 - **Law.** 10: the output that explains a failure must reach the log.
 - **Fix.** `test/fixtures/child-diag.mjs` prints the complete stderr in T6Floor and ControlsExpect. The gate is unchanged.
 - **Gate.** `test/ControlsExpect.test.mjs` (childDiag shape row; no tail slice of a runner's stderr).
+- **2026-12-30.** Still OPEN. B30 is not shown to be its cause: that nightly ran f252867, before the B26 drain, and with
+  the drain cut lane 1<<30 failed in 0 of 20 local child processes with no added delay (17 of 20 with the drain;
+  `.handoff/evidence/bf/r1/{base,nodrain}-*-d0-*`).
 
 ### B28. The d8 lanes ignored the exit status, and grandchild timeouts had no name (F3 / F4, burst ba)
 
@@ -907,7 +914,7 @@ cross-platform half.
   STATUS line; `--trace-turbo-inlining` showed it inlined into `loadFrom`.
 - **Drain (bc-2).** `d8-fb64.mjs` `arm()` and `d8-loadfrom.mjs` run `%FinalizeOptimization()` before the mark. This
   is DEFENSIVE against the B26 shape, not a fixed race: no concurrent job was seen in 20 warm-up runs per script, and
-  only order pins hold it.
+  only order pins hold it. B30's path is not open there either: each measured function has a single closure.
 - **Known gap.** The control `fb1024-d8-unoptimized` does NOT notice a never mode that misses only the window function
   `loads`. A source pin in `test/Fb1024D8.test.mjs` does.
 - **Evidence.** Built on 9841d1c, on top of B28; spec `.handoff/ba/PLAN-azd82.md`. 2026-12-29 UTC, Node v26.8.2, d8
@@ -921,6 +928,42 @@ cross-platform half.
 - **Gate.** control `fb1024-d8-unoptimized` (57 -> 58 named controls; d8 controls 1 -> 2; named SKIP without a
   pointer-compressed d8); `test/Fb1024D8.test.mjs` (20 tests); 5 rows in `test/GrandchildTimeout.test.mjs` (21 tests
   in all then, 26 since 2026-12-30, B28); the 58 pin in `test/FastBit64TortureQA.test.mjs`.
+
+### B30. T6 lane failed closed: V8's own job for a second closure, installed by the B26 drain (burst bf)
+
+- **What happened.** ci 52653465514 (807b66b, ubuntu x64, node 26.8.2) went red in the bop-box row of
+  `test/T6Floor.test.mjs`: `T6 S4: lane 1<<30 = NaN B/op ... op not optimized (status 0x1 )`. The gate failed closed on
+  correct code; it was not an allocation. In 117 hosted runs (2026-11-13 to 12-30) this is the only line with that
+  text: 1 red in 92 ubuntu runs of that row on V8 >= 14, 0 in 568 ordinary T6 runs. Since the B26 drain: 1 of 29
+  bop-box children, 0 of 19 ordinary T6 runs.
+- **Root cause.** When a second closure of a function literal is created and the first one's TurboFan code is
+  context-specialized, V8 14.6 itself requests a concurrent TurboFan job (heap/factory.cc, JSFunctionBuilder), also for
+  a prepared function; the first call starts the job. S4 makes one op closure per lane. The job can read the feedback
+  before the cursor loop has run (lane 0's word is 0, so its loop body never ran), and the B26 drain then installs it
+  after the warm loop. `%OptimizeFunctionOnNextCall` does nothing on a function that already has TurboFan code, and the
+  forced call deopts: "Insufficient type feedback for binary operation". Reproduced on darwin arm64 with the exact
+  hosted text, in the hosted lane: in the full tier, bop-box AND ordinary, with the job's read and install times forced
+  by the probe (`r2/`); with natural timing in an S4-only child (`r1/`). That the hosted leg hit it is inferred (its log
+  has no compile trace).
+- **Evidence.** `.handoff/bf/PREREG.md` (pre-registered rungs and results). `.handoff/evidence/bf/`: `r1/` (S4-only
+  child, lane 1<<30, no added delay: 17 of 20 processes fail, 0 of 20 with the drain cut; lane -1 fails in every
+  process, an artefact of that child, PREREG rung 1b), `r1b/` (deopt traces), `r2/` (the full T6 tier with the job read
+  early and installed late: base red in 7 of 7 runs, fixed 0 unverified lanes in 7 of 7), `census/`.
+  `.handoff/evidence/bft/`: `task0/`, `mutants/`, `torture/` (71 / 71 lanes before and after), `review/`
+  (`probe-request.log`: the job is requested at creation and starts at the first call). 2026-12-30 UTC, node v26.8.2 / V8
+  14.6.202.34, untimed, PRELIMINARY: other sessions' load, load1 in each log or its prov.txt.
+- **Trap.** `--concurrent-recompilation-delay` hides this race: the delayed job reads late, complete feedback. The first
+  registered prediction failed for that reason, and no fix was written from it.
+- **Law.** 4, 5. No retry and no wider bar; `verifyTracked` is unchanged.
+- **Fix.** measureBop calls the baseline and the op once and drains before the warm loop (the predrain). The stale code
+  is then installed early and deopts inside the warm loop, and the forced compile sees complete feedback. The d8 scripts
+  need no change: each measured function has one closure.
+- **Gate.** `test/T6Drain.test.mjs`, 5 rows (named SKIP below V8 14). The two new rows control when the job reads and when
+  it is installed, and check that setup before the verdict: the live harness reads `optimized`, a copy without the
+  predrain gives the exact 0x1 text. Both also pass once each in Linux VMs: arm64 on Node 26.15.0 and 26.8.2, and the
+  linux-x64 build of 26.8.2 under Rosetta (`.handoff/evidence/bft/vm/`). The predrain disarmed the older child of the
+  B26 rows, which now starts its job inside the warm loop. Cutting the predrain's op call or its drain gives 0x1 again;
+  cutting its baseline call fails only on the rows' setup (`mutants/`).
 
 ---
 
