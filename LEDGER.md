@@ -905,7 +905,24 @@ cross-platform half.
 - **2026-12-31.** The SIGHUP limit above is closed: `hang.cjs` with `HANG_IGNORE_TERM=1` now ignores SIGHUP and
   SIGINT too. SIGHUP in place of SIGKILL in the runner turns the `test/ControlsExpect.test.mjs` cap row red (with the
   old `hang.cjs` the file stayed green), and so does SIGINT (Node 26; `.handoff/evidence/bg/coder1/mutants/a5-*.log`).
-  The SIGTERM outer caps listed above are still open.
+  The SIGTERM outer caps listed above: next bullet.
+- **2026-12-31, the outer caps (maintainer's yes, unit ck2-4).** The 12 capped child calls in the eight files listed
+  above, and three in `test/ChildCap.test.mjs`, kill with SIGKILL. Live, on the `slot HOT, P 1` row of WitnessWarmup
+  (10000 ms cap, a child that ignores SIGTERM and lives 15000 ms; Node v26.8.2, one run each, load1 1.21 at start):
+  15044 ms with the old file, 10005 ms with the new one, 10004 ms with the old file and a child that dies on SIGTERM.
+  In the first case `r.signal` was null, so the row's `child not killed` check passed and a later check failed. Four
+  calls keep a written SIGTERM: three ChildCap rows that are about a plain SIGTERM or mirror `spawnRoundAt`, and the
+  backstop in `test/witness-release.mjs`, whose supervisor kills its group from its SIGTERM handler. New
+  `test/CapSignal.test.mjs` (3 rows) reads the source: a call with a `timeout` needs `killSignal: 'SIGKILL'` or a place
+  on that list. It names all 15 calls on the old files; `killSignal` dropped or set to SIGTERM at any one of the 15 is
+  red (30 of 30). It does not see options held in a variable; the number of capped calls is pinned for the nine files.
+  Child calls with no `timeout` at all are not covered, and two calls that trade signals inside a listed file keep the
+  count. qa caught a skip across lines: a call right after a trailing comment that ends in a period read as a method
+  call, so a missing signal there passed; fixed, with a control row. Evidence `.handoff/evidence/ck24/`:
+  `coder1/job1.log` (the live run; the edited files on Node 26), `final/job-final.log` (the final CapSignal on macOS
+  Node 18, 20, 22, 24, 26 and the 30 mutants; the host slept in a later step and the job was cut off) and
+  `rest/job-rest.log` (the steps from there on; T6Floor on Node 20 and 22). Not run on Linux. Approved snapshot
+  `.handoff/approved/ck24/`.
 - **Review lesson.** The first hang rows checked only the message, which the lane prints from the same variable, so a
   mutant that left the default constant in the `spawnSync` call passed. The rows now also bound the wall time (30 s),
   and that mutant is red at all four spawn sites.
@@ -919,7 +936,7 @@ cross-platform half.
   `rev1/c1.log`, `c2.log` (these state no date or Node).
 - **Law.** 3 (a message-only row could not fail on the wrong cap), 5 (the harness failed open).
 - **Gate.** `test/GrandchildTimeout.test.mjs`; since cap-kill-2 also `test/ControlsExpect.test.mjs` and
-  `test/OptStatusLayout.test.mjs`.
+  `test/OptStatusLayout.test.mjs`; since ck2-4 `test/CapSignal.test.mjs`.
 
 ### B29. The T6 FastBit1024 d8 lane did not verify the tier it measured (az-d8-2 + bc-2, burst ba)
 
