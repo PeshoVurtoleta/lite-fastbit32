@@ -2039,3 +2039,124 @@ oracles, 0 mismatches. Reachability and the tri-state masks were not run.
   cross-check `lowest` and `count` beside the naive oracles. Not done.
 - **Not for this package:** compress / expand masks (exercises 70-71; PEXT / PDEP stay consumer-gated), bit reversal and
   swaps (LEDGER A1), and the table, multiply and Brodal methods for the top or bottom bit (`Math.clz32` is there).
+
+## 25. Lemire intake: jsroaring, cbitset, batch decode, run walks (2026-12-31) -- nothing to build; two recipes
+
+Question from the maintainer: is there anything for this package in a list of reference libraries, Daniel Lemire's above all?
+Section 15 had read only the README of FastBitSet.js. Read this time: jsroaring 0.1.1 (`src/container.js`, parts of
+`src/roaring32.js`; Apache-2.0, published 2026-12-29, plain JavaScript), the cbitset header, the TypedFastBitSet.js
+README, four posts on lemire.me (2018-02-21, 2018-03-08, 2019-05-03, 2019-05-15) and Nyaan's `w-ary-tree.hpp`. The other
+contest libraries on the list were not opened. Probes: `.handoff/research/lemire/` (INTAKE.md). No source changed.
+
+**Result: on sets about half full or more, `saveInto` plus a loop in user code already gives nearly all of the gain. On
+sparse sets it does not, because it copies every word.** Six new FastBit1024 bodies were tried and none passes its limits:
+`decodeInto`, `forEachRun` and `nextClearBit(from)` against the best shipped form, the other three against the body they
+would replace.
+
+### 25.1 Measured
+
+Private copies of 1.8.0 (e8f4eec / ca3c360f). REPORTED: darwin arm64, one CPU type, Node 26.8.2 / 24.22.3 / 22.23.5 in that
+order in every cell, third run: 16 interleaved rounds, one process per form and round, 2026-12-31, host PRELIMINARY (load1
+2.57 to 7.86). A cell is "times faster than the best shipped form on that input"; below 1 is slower. The shipped forms:
+`forEach` with a hoisted callback and module state, a `nextSetBit` + `has` loop, and `saveInto` into a caller's
+Int32Array with the same loop over its words, written inline. For run walks that form has no callback and `forEachRun`
+has one, so part of the difference on short runs is the call. All sets have capacity 1024. The run sets are about 40% to 52% full, with
+gaps about as long as the runs; "sparse 32" has gaps of about 160. Run lengths are nominal means.
+
+| New body | Input | Against the best shipped form |
+| --- | --- | --- |
+| `decodeInto(out, offset)`, plain loop | 32 random bits | 1.30 / 1.48 / 1.15 |
+| | 128 | 1.17 / 1.01 / 1.07 |
+| | 512 | 0.97 / 0.87 / 1.00 |
+| `nextClearBit(from)`, run walk | run length 1 | 0.21 / 0.22 / 0.21 |
+| | 8 | 0.19 / 0.19 / 0.21 |
+| | 32 | 0.39 / 0.21 / 0.42 |
+| | 128 | 1.45 / 1.30 / 1.38 |
+| | sparse 32 | 1.11 / 1.08 / 1.17 |
+| `forEachRun(cb(start, end))` | run length 1 | 0.55 / 0.57 / 0.54 |
+| | 2 | 0.82 / 0.82 / 0.84 |
+| | 8 | 0.72 / 0.72 / 0.77 |
+| | 32 | 0.95 / 0.99 / 1.02 |
+| | 128 | 1.23 / 1.16 / 1.19 |
+| | sparse 32 | 2.13 / 2.35 / 2.42 |
+
+All bodies matched a per-bit reference (428,640 checks on each of Node 18, 20, 22, 24, 26; a mutant of each body failed)
+and read 0 scavenges per 1e6 calls on Node 22, 24 and 26, default and `--no-turbo-inlining` (control: 46 to 47).
+
+How the rules moved: the limits for `decodeInto` and `nextClearBit(from)` (1.2x, 1.25x) were fixed before the first run and did not
+change. After first-run numbers were seen (its decode group was VOID), the noise rule (3% and 9 of 10 rounds, then 5% and 14 of 16), the base form and
+the slow control changed, and `forEachRun` got its limits. The `saveInto` form was missing until a review asked for it;
+without it `forEachRun` read 3.3x to 11x from length 8 up, and `decodeInto` 1.3x to 1.6x on Node 24 and 26. Most of
+that was the weak baseline; what is left is `decodeInto` at 32 bits (1.15x to 1.48x) and `forEachRun` on few, long runs.
+
+- **`decodeInto`: NO.** The limit was 1.2x at 32, 128 and 512 bits; it misses at 128 and 512 on all three Nodes.
+- **`forEachRun`: NO.** The limit was 1.2x at length 2, 8, 32 and 128; it misses at 2, 8 and 32 on all three, and at
+  128 on Node 24 and 22 (1.16x, 1.19x). It is better only on
+  few, long runs (about 45 ns down to 20 ns per walk on sparse 32).
+- **`nextClearBit(from)`: NO.** The limit was 1.2x at length 8, 32 and 128; it misses at 8 and 32.
+- **`nextClearBit()` widened with a default `from`: NO.** The call without an argument was slower on all three Nodes when the low
+  slots are full (1.12x to 1.26x, 0.2 to 0.4 ns; first run, 10 rounds).
+- **Lemire's unrolled decode (4 writes per check, 2019-05-03): NO.** Second run, against the plain loop: no input faster on Node
+  26 and 24, most slower; on Node 22 faster from 512 bits up (1.06x to 1.34x), slower below. It also writes up to 3 slots
+  past the count.
+- **Full-word path in the decode (`word === -1`): NO.** Second run, against the plain loop: 1.24x to 1.56x faster on full or
+  nearly full ranges, 1.27x to 1.39x slower at 32 random bits.
+
+No package in the suite uses FastBit1024 at runtime (lite-o1 uses it as a test oracle only). Reopen `forEachRun` with a
+consumer whose sets hold few, long runs, measured against the recipe below. NOT run: x64, the d8 lanes.
+
+### 25.2 Recipe: walk runs or decode in user code
+
+```js
+const img = new Int32Array(33);           // once; 33 words fit any capacity. Shared: cb must not call forRuns
+function forRuns(set, cb) {               // hoist cb; [start, end) in ascending order
+    set.saveInto(img);
+    const n = set.imageLength - 1;
+    let open = -1;
+    for (let w = 0; w < n; w++) {
+        const base = w << 5;
+        let x = img[w + 1];
+        if (open !== -1) {
+            if (x === -1) continue;
+            const e = 31 - Math.clz32(~x & -~x);
+            cb(open, base + e); open = -1;
+            x &= -1 << e;
+        }
+        while (x !== 0) {
+            const s = 31 - Math.clz32(x & -x), z = ~x & (-1 << s);
+            if (z === 0) { open = base + s; break; }
+            const e = 31 - Math.clz32(z & -z);
+            cb(base + s, base + e);
+            x &= -1 << e;
+        }
+    }
+    if (open !== -1) cb(open, n << 5);
+}
+```
+
+- Allocation: `saveInto` is in the FastBit1024 image scavenge lane of `npm run torture`. The loop itself creates no object, but
+  this recipe had no GC run of its own.
+- The timed form had the callback written inline and capacity 1024. Against `forEach` it was 4.5x to 5.3x faster at run
+  length 8, 7.5x to 9.4x at 32 and 3.0x to 3.6x on sparse 32, but 1.5x to 1.6x slower on single bits.
+- To collect all positions, the same copy with `for (let d = img[w + 1]; d !== 0; d &= d - 1)` beats `forEach` from about 500 bits up
+  (1.15x to 1.86x) and loses at 32 bits and below, where it still copies every word.
+
+### 25.3 Recipe: FastBit1024 to and from Roaring
+
+`RoaringBitmap32.fromWords(set.serialize().subarray(1))` gives the same set in jsroaring 0.1.1. Back: make a zeroed Int32Array `img`
+of the same length with that word 0, call `img.set(bitmap.toWords(), 1)`, then `FastBit1024.deserialize(img)`. Use `set`, not a
+loop: `set` throws RangeError when a value lies past the last word, a loop drops it silently. 560 sets of seven capacities
+went both ways without a difference on Node 22, 24 and 26. The first word must go: with the header left in, no set matched.
+`deserialize` rejects a bit at or above the capacity inside the last word (from the code; neither rejection was run here).
+
+### 25.4 Already here, or not for this package
+
+- jsroaring's popcount and its lowest-bit scan are the same kernels as ours. Its `| 0` after the first popcount line does
+  not remove the Maglev deopt of LEDGER A12 (tried there). Its popcount of `w & ~((w << 1) | carry)` counts the runs of a set.
+- Harley-Seal: measured, not adopted (ROADMAP section 8). Roaring containers: nothing at 1024 bits (LEDGER A9). FastPFOR
+  packs lists of integers. The AVX2 / AVX-512 decoders need instructions JavaScript does not have. Nyaan's 64-ary tree is
+  the FastBit1024 idea with 64-bit words and more levels.
+- `hasAnyInRange(lo, hi)` of TypedFastBitSet: for integers `0 <= lo < hi` with `lo <= capacity`, `b = s.nextSetBit(lo)` and then
+  `b !== -1 && b < hi`. A `lo` above the capacity throws RangeError here; there it returns false.
+- typedfastbitset is at 0.9.0: `SparseTypedFastBitSet` is gone, the answer to our report
+  (https://github.com/lemire/TypedFastBitSet.js/issues/48). The S2b competitor pin should be 0.9.0.
