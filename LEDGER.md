@@ -65,7 +65,7 @@ them; a number with no date / host / run count there carries none here either, a
    NOISY / BUSY host gives NO verdict: the step is PENDING, never re-run for a green. A run that
    spans a host sleep is VOID the same way. *(B20, C5, C6)*
 10. **A harness exit must flush.** `process.exit()` drops queued pipe writes; the gate output
-    that explains the failure is exactly what is lost. *(B7, B27)*
+    that explains the failure is exactly what is lost. *(B7, B27, B31)*
 11. **Every refusal names a kill criterion before coding.** A member with no real consumer or
     recipe is rejected into this ledger, not shipped. *(A1, A2, A3)*
 12. **An outside claim about the JIT is a hypothesis until `--trace-deopt` or `%DebugPrint` shows
@@ -722,7 +722,7 @@ cross-platform half.
   30-min step (nominal; the walls are hosted run logs, few runs, PRELIMINARY).
 - **Root cause.** A must-fail control with no `expect` cannot tell its own failure from any other red tier; the
   runner also had no named cap on its child, so a hang had no reason of its own.
-- **Evidence.** Code unit G1 APPROVED (review r1, burst az), uncommitted on HEAD 96c8b23: approved snapshot
+- **Evidence.** Code unit G1 APPROVED (review r1, burst az), landed in 004a36a: approved snapshot
   `.handoff/approved/az-g1/` (FILES.txt / SHAS.txt: controls.mjs 6df7967c, controls-runner.mjs 875d05e7,
   soak-lane.mjs d3d5989e, soak-nightly.yml 3d49e259, ControlsExpect.test.mjs f517b268). `.handoff/HISTORY.md` burst
   ay G1 line (the reviewer's CLI ok -> BAD proof; no log kept); `.handoff/evidence/ay/g1b2/run-new.txt` (A3 -> BAD,
@@ -772,8 +772,8 @@ cross-platform half.
   `%PrepareFunctionForOptimization` before `%OptimizeFunctionOnNextCall` (`bopdiag/crash.out`).
 - **Evidence.** Code unit az-d8 APPROVED (review r1: `.handoff/az/REVIEW-d8-A-r1.md`, `REVIEW-d8-B-r1.md`; its NIT-fix
   diff was REJECTED in r2 with 2 LITERAL, `.handoff/az/REVIEW-d8-r2.md`, and APPROVED in r3, verdict in
-  `.handoff/NEXT.md`), uncommitted on HEAD b5526ac: `.handoff/approved/az-d8/` (8 files), `.handoff/az/PLAN-d8.md`. Fix
-  runs, all PRELIMINARY (shared Apple-silicon Mac, 2026-12-11 01:02-01:06 EET, Node v26.8.2, d8 15.7.37): 16-way, K=16 x
+  `.handoff/NEXT.md`), landed in 76eba54: `.handoff/approved/az-d8/` (8 files), `.handoff/az/PLAN-d8.md`. Fix
+  runs, all PRELIMINARY (shared Mac, 2026-12-11 01:02-01:06 EET, Node v26.8.2, d8 15.7.37): 16-way, K=16 x
   2 rounds, load1 2.76, 0 / 32 failures (`.handoff/evidence/az/d8fix/load.log`); concurrent A/B (two K=8 drivers, new
   and frozen, started together), 4 rounds, load1 2.19 with busy node / d8 >= 10% listed before some rounds, new lane 0 /
   32 failures and 0 / 16 inlined runs with a window over a count of 2 (0 / 48 windows), frozen lane 8 / 16 inlined runs
@@ -786,10 +786,10 @@ cross-platform half.
   line and no count verdict).
 - **Gate.** `test/torture/fb64-d8-verdict.mjs` (the verdict) and `test/torture/t6-alloc.mjs` `fb64D8Lane`;
   `test/Fb64D8Verdict.test.mjs` (27 tests, including the M3b source-count row: `fb64D8Lane` hands both runs to the
-  verdict). The registry control `fb64-d8-unoptimized` is registered (unit bb-g, burst bb, uncommitted on HEAD 0b94d14;
+  verdict). The registry control `fb64-d8-unoptimized` is registered (unit bb-g, burst bb, landed in a9d22a1;
   approved snapshot `.handoff/approved/bb-g/`): it sets the lane's never mode for both runs, and its exclusive expect
   requires all 6 window lines (3 inlined, 3 `--no-turbo-inlining`: read, store, mutator) with no foreign fail line.
-  Revert checks, all PRELIMINARY (shared Apple-silicon Mac, 2026-12-11 06:21-06:23 UTC, load1 3.41 at start, Node
+  Revert checks, all PRELIMINARY (shared Mac, 2026-12-11 06:21-06:23 UTC, load1 3.41 at start, Node
   v26.8.2, d8 15.7.37), on the bb-g r1 files (r2 changed one comment word each in `controls.mjs` and `t6-alloc.mjs`):
   the bb-g control is ok, runner exit 0 in 26 s (`.handoff/evidence/bb/b1/runner-head-ok.log`); with HEAD 0b94d14's
   `t6-alloc.mjs` (sha256 7b4ac520; its lane never passes `never`) T6 stays green and the control is BAD "left T6 GREEN (decorative
@@ -800,8 +800,9 @@ cross-platform half.
   `soak-lane.mjs check --controls` now needs `--d8 ran|skip` (soak-nightly passes the matrix value). The M3b
   source-count row is KEPT: the hosted ci legs and the macOS nightly leg have no d8, so there the control only SKIPs;
   it runs only on the ubuntu nightly legs (d8=ran) and on a local jsvu host. Gate list adds `test/Fb64D8Control.test.mjs`
-  (15 tests) and 8 `bb-g A4` rows in `test/SoakLane.test.mjs` (43 -> 51 tests); `Fb64D8Verdict.test.mjs` still has 27
-  tests. Evidence, not a gate: SoakLane, Fb64D8Control, FastBit64TortureQA and Fb64D8Verdict `.test.mjs` on the
+  (15 tests; 16 since 2026-12-31) and 8 `bb-g A4` rows in `test/SoakLane.test.mjs` (43 -> 51 tests);
+  `Fb64D8Verdict.test.mjs` still has 27 tests. Evidence, not a gate: SoakLane, Fb64D8Control, FastBit64TortureQA
+  and Fb64D8Verdict `.test.mjs` on the
   approved files ran 100 tests, 100 pass, 0 fail (`.handoff/evidence/bb/fix-r1/tests.log`; batch from 2026-12-11
   07:18 UTC per its provenance.txt; quiet-lock PRELIMINARY load1 3.37; untimed).
 - **2026-12-29.** The FastBit1024 twin got the same fix (B29); `d8Lane` under both lanes now gates the exit status (B28).
@@ -847,6 +848,8 @@ cross-platform half.
 - **2026-12-30.** This drain opened B30. measureBop now drains twice: a job that is pending before the warm loop, such as
   the poison pass's, is installed by B30's predrain; this drain is for a job started during the warm loop. None was seen
   there in T6 (`.handoff/evidence/bft/review/lanes-head-*.log`), so the child of `test/T6Drain.test.mjs` starts one.
+- **2026-12-31.** The Gate above names this entry's 3 rows of `test/T6Drain.test.mjs` (`bc T6 drain`). The file has
+  5 rows since B30: the other 2 are B30's predrain rows (`bf T6 predrain`: live harness, predrain removed).
 
 ### B27. A cut message hid what deviated in a bop-box red (N2, burst bc) -- cause OPEN
 
@@ -899,6 +902,10 @@ cross-platform half.
   still on the default SIGTERM: the outer caps in the ControlsExpect, FastBit64SabSkip, Fb1024D8, Fb64D8Control,
   SoakLane, T6Floor, WitnessProgramQA and WitnessWarmup tests. Evidence `.handoff/evidence/ck2/` (macOS Node 18, 20,
   22, 24, 26; Ubuntu arm64 22, 24, 26); approved snapshot `.handoff/approved/ck2/`.
+- **2026-12-31.** The SIGHUP limit above is closed: `hang.cjs` with `HANG_IGNORE_TERM=1` now ignores SIGHUP and
+  SIGINT too. SIGHUP in place of SIGKILL in the runner turns the `test/ControlsExpect.test.mjs` cap row red (with the
+  old `hang.cjs` the file stayed green), and so does SIGINT (Node 26; `.handoff/evidence/bg/coder1/mutants/a5-*.log`).
+  The SIGTERM outer caps listed above are still open.
 - **Review lesson.** The first hang rows checked only the message, which the lane prints from the same variable, so a
   mutant that left the default constant in the `spawnSync` call passed. The rows now also bound the wall time (30 s),
   and that mutant is red at all four spawn sites.
@@ -939,7 +946,7 @@ cross-platform half.
 - **Law.** 3, 4, 5.
 - **Gate.** control `fb1024-d8-unoptimized` (57 -> 58 named controls; d8 controls 1 -> 2; named SKIP without a
   pointer-compressed d8); `test/Fb1024D8.test.mjs` (20 tests); 5 rows in `test/GrandchildTimeout.test.mjs` (21 tests
-  in all then, 26 since 2026-12-30, B28); the 58 pin in `test/FastBit64TortureQA.test.mjs`.
+  in all then, 26 since 2026-12-30, B28; 27 since 2026-12-31); the 58 pin in `test/FastBit64TortureQA.test.mjs`.
 
 ### B30. T6 lane failed closed: V8's own job for a second closure, installed by the B26 drain (burst bf)
 
@@ -1010,6 +1017,16 @@ cross-platform half.
   `bop-unoptimized-callee` (the count of controls stays 58). Limit: controls-runner prints the first 40 fail lines of a
   BAD control, so its log may not name the child lane that deviated, and a lane that reads `optimized` prints no fail
   line.
+- **2026-12-31, the Limit is lifted.** It was the first 40 indented fail lines. A BAD control now prints every stderr
+  line of its child (the first 2000, then `(+K more)`): with one lane made to ignore the mode, the log holds that
+  lane's MEASURE line reading `optimized` (`.handoff/evidence/bg/coder1/e2e-bad.log`). `test/T6Withhold.test.mjs`
+  had 32 rows here and has 39 now; 2 are named SKIPs on Node 18, 20, 22 and 24, none on 26
+  (`.handoff/evidence/bg/helper/summary.txt`, `orch/withhold-18-20.log`).
+- **2026-12-31, the runner.** A BAD `does-not-exist` probe prints its child's stderr too, and a run now ends with
+  `process.exitCode` in place of `process.exit`: with `process.exit` put back, 12 of 121 lines, the last one cut,
+  reached a slow pipe reader (Node 26; `.handoff/evidence/bg/review/process-exit-ControlsExpect-n26.log`). The row's 0
+  of 121 on the old runner (`coder1/mutants/OLD-runner-ControlsExpect.log`) is no "before" count: the row counts
+  `  stderr: ` lines only, and the old runner used the `  fail: ` prefix. Laws 3, 5, 10.
 
 ---
 
