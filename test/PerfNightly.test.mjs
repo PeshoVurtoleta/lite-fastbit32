@@ -347,32 +347,33 @@ function mulberry32(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t 
 
 test('A2 buildSlowedRoot: real temp build -- sha != liveSha, parity 4096/4096, files, independent popcount oracle, cleanup', async () => {
   const tmpBase = mkdtempSync(join(tmpdir(), 'pn-test-base-'));
-  let built = null;
   try {
-    built = await buildSlowedRoot({ tmpBase });
-    assert.equal(built.parity.pairs, 4096);
-    assert.equal(built.parity.equal, 4096);               // kills: parity not checked / partial
-    assert.notEqual(built.sha, built.liveSha);
-    assert.equal(built.liveSha, sha256(readFileSync(join(ROOT, 'FastBit32.js'))));
-    assert.equal(built.sha, sha256(readFileSync(join(built.root, 'FastBit32.js'))));   // JSON sha = the file actually run
-    assert.equal(dirname(built.root), tmpBase);
-    assert.deepEqual(JSON.parse(readFileSync(join(built.root, 'package.json'), 'utf8')), { type: 'module' });
-    for (const f of ['test/witness.mjs', 'test/witness/run-one.mjs']) {
-      assert.deepEqual(readFileSync(join(built.root, f)), readFileSync(join(ROOT, f)), f);   // harness copied byte-for-byte
-    }
-    // independent oracle: reference popcount over (value & mask), own PRNG
-    const mod = await import(pathToFileURL(join(built.root, 'FastBit32.js')).href);
-    const r = mulberry32(0xC0FFEE);
-    let n = 0;
-    for (let i = 0; i < 2000; i++) {
-      const v = r(), m = r();
-      assert.equal(new mod.FastBit32(v).countMasked(m), popc((v & m) >>> 0));
-      n++;
-    }
-    assert.equal(n, 2000);
-  } finally { if (built) rmSync(built.root, { recursive: true, force: true }); }
-  assert.deepEqual(readdirSync(tmpBase), []);            // (caller removes the root on success)
-  rmSync(tmpBase, { recursive: true, force: true });
+    let built = null;
+    try {
+      built = await buildSlowedRoot({ tmpBase });
+      assert.equal(built.parity.pairs, 4096);
+      assert.equal(built.parity.equal, 4096);               // kills: parity not checked / partial
+      assert.notEqual(built.sha, built.liveSha);
+      assert.equal(built.liveSha, sha256(readFileSync(join(ROOT, 'FastBit32.js'))));
+      assert.equal(built.sha, sha256(readFileSync(join(built.root, 'FastBit32.js'))));   // JSON sha = the file actually run
+      assert.equal(dirname(built.root), tmpBase);
+      assert.deepEqual(JSON.parse(readFileSync(join(built.root, 'package.json'), 'utf8')), { type: 'module' });
+      for (const f of ['test/witness.mjs', 'test/witness/run-one.mjs']) {
+        assert.deepEqual(readFileSync(join(built.root, f)), readFileSync(join(ROOT, f)), f);   // harness copied byte-for-byte
+      }
+      // independent oracle: reference popcount over (value & mask), own PRNG
+      const mod = await import(pathToFileURL(join(built.root, 'FastBit32.js')).href);
+      const r = mulberry32(0xC0FFEE);
+      let n = 0;
+      for (let i = 0; i < 2000; i++) {
+        const v = r(), m = r();
+        assert.equal(new mod.FastBit32(v).countMasked(m), popc((v & m) >>> 0));
+        n++;
+      }
+      assert.equal(n, 2000);
+    } finally { if (built) rmSync(built.root, { recursive: true, force: true }); }
+    assert.deepEqual(readdirSync(tmpBase), []);          // (caller removes the root on success)
+  } finally { rmSync(tmpBase, { recursive: true, force: true }); }
 });
 
 test('A2 buildSlowedRoot: failures throw and leave no temp dir (bad anchor, broken slowed module)', async () => {

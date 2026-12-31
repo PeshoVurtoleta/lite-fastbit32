@@ -617,7 +617,8 @@ async function measureSmallK(h, fn, base, K) {
 // `arguments`) follow the script after `--`, only when non-empty. STATUS lines
 // and d8's "V8 is running with developer-only features ..." banner (printed for
 // --trace-gc, so every run had it before az-d8, FastBit1024's included) stay out
-// of the tail, so its last 3 lines are script output (diagnostic only).
+// of the tail, so its last 3 lines are normally script output (a trace-gc line
+// that is not a Scavenge can land there; diagnostic only).
 export function d8Lane(script, flags, args = []) {
     const { bin, skip } = d8Probe();
     if (skip !== null) return { skip };

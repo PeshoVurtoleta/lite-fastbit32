@@ -136,7 +136,7 @@ test('control expect: rejects one line alone, empty stderr and any other failure
         counts(9, 5, true),
         malformed(0),
         P + '%GetOptimizationStatus layout unknown (probe-tf raw 0x0, probe-interp raw 0x0) -- TurboFan not verified, counts not gated -- fail closed',
-        P + 'd8 timed out after 1500 ms (killed by SIGTERM): (empty tail) -- fail closed',
+        P + 'd8 timed out after 1500 ms (killed by SIGKILL): (empty tail) -- fail closed',
         'T6 FB64 d8: inlined lane read window not verified TurboFan (status pre 0x1, post 0x1) -- counts not gated -- fail closed',
         'T6 FB1024 img: lanes threw TypeError: x is not a function'
     ];

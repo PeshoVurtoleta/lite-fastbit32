@@ -48,7 +48,7 @@ function spawnChild(file, args) {
 
 // `job` is read in the warm loop, `marked` after measureBop asked to optimize g and just before the install.
 // live arm: a job was in flight in the warm loop (0x200); what the drain did to it is the verdict, not setup
-const jobDrained = (o) => (o.job & 0x200) !== 0;
+const jobInFlight = (o) => (o.job & 0x200) !== 0;
 // revert arm: the job is still in progress (0x200, shown instead of the mark) and not installed (0x10)
 const jobPending = (o) => (o.job & 0x200) !== 0 && (o.marked & 0x200) !== 0 && (o.marked & 0x10) === 0;
 
@@ -88,7 +88,7 @@ function withHarnessCopy(from, to, fn) {
 
 describe('bc T6 drain (measureBop finishes pending compile jobs before it marks)', () => {
     it('live harness: a callee with an in-flight Maglev job ends verified-optimized', OPTS, () => {
-        const o = runArm(HARNESS, jobDrained);
+        const o = runArm(HARNESS, jobInFlight);
         assert.strictEqual(o.status, 'optimized');
     });
     it('N.drain() before the mark removed: the installed Maglev job drops the request, the lane fails closed', OPTS, () => {

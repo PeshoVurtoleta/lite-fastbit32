@@ -55,7 +55,8 @@ function withEnv(vars, fn) {
 describe('W1 measureBop checks `withhold` before it touches the natives', () => {
     const fn = (i) => i | 0;
     const call = (opts) => h.measureBop(fn, (i) => i | 0, opts);
-    for (const [bad, shown] of [['op', '"op"'], ['calle', '"calle"'], ['true', '"true"'], [1, '1'], [null, 'null']]) {
+    // regression pins: '' and NaN pass a truthy guard; the Symbol message needs String()
+    for (const [bad, shown] of [['op', '"op"'], ['calle', '"calle"'], ['true', '"true"'], [1, '1'], [null, 'null'], ['', '""'], [NaN, 'NaN'], [Symbol('callee'), 'Symbol(callee)']]) {
         it('withhold ' + shown + ' throws, naming the value', async () => {
             await assert.rejects(call({ callees: [fn], withhold: bad }), { name: 'TypeError', message: 'measureBop: withhold ' + shown + ' is not undefined, false, true or "callee"' });
         });
@@ -146,9 +147,10 @@ describe('W4 the real children refuse an unknown T6_WITHHOLD before any lane', (
         { file: 't6-fb32-noinline.mjs', args: [LIB], env: {} },
         { file: 't6-fb64-noinline.mjs', args: [], env: { FB64_VARIANT: 'kexport' } }
     ];
+    // regression pins: '' passes a truthy check in the child; '__proto__' passes an `in` check
     for (const { file, args, env: own } of CHILDREN) {
-        for (const mode of ['calle', 'constructor', undefined]) {
-            it(file + ' with T6_WITHHOLD ' + (mode === undefined ? 'unset' : mode), () => {
+        for (const mode of ['calle', 'constructor', '', '__proto__', undefined]) {
+            it(file + ' with T6_WITHHOLD ' + (mode === undefined ? 'unset' : JSON.stringify(mode)), () => {
                 const env = { ...process.env, ...own };
                 for (const k of ['NODE_OPTIONS', 'FB32_VARIANT', 'T6_WITHHOLD']) delete env[k];
                 if (mode !== undefined) env.T6_WITHHOLD = mode;

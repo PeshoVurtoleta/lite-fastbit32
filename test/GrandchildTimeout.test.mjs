@@ -10,10 +10,12 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import * as t6 from './torture/t6-alloc.mjs';
+import { FOREIGN } from './fixtures/foreign-lines.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HANG = join(HERE, 'fixtures', 'hang.cjs');
 const CAP = '1500';
+const LIFE = '60000';   // ms: a child whose cap never fires ends by itself, so the row goes red instead of blocking
 const NODE_MAJOR = Number(process.versions.node.split('.')[0]);
 const SH_SKIP = process.platform === 'win32' ? 'win32: the fake d8 is a /bin/sh script' : false;
 const T7_SKIP = NODE_MAJOR < 20 ? 'Node ' + process.versions.node + ' < 20: t7-soak.mjs imports lite-leak (engines >= 20)' : false;
@@ -54,7 +56,7 @@ function hangRow(t, call) {
     const pidfile = join(scratch(t), 'leaf.pid');
     let pid;
     try {
-        return capped(() => withEnv({ FASTBIT_TEST_CAP_MS: CAP, NODE_OPTIONS: hookOpts(HANG), HANG_PIDFILE: pidfile, HANG_IGNORE_TERM: undefined, HANG_MS: undefined }, call));
+        return capped(() => withEnv({ FASTBIT_TEST_CAP_MS: CAP, NODE_OPTIONS: hookOpts(HANG), HANG_PIDFILE: pidfile, HANG_IGNORE_TERM: undefined, HANG_MS: LIFE }, call));
     } finally {
         // a missing pidfile is not a failure: node start can take longer than the cap on a loaded host
         if (!existsSync(pidfile)) t.diagnostic('no pidfile: the child was capped before hang.cjs wrote it');
@@ -68,11 +70,15 @@ function hangRow(t, call) {
     }
 }
 
+// the control expects are tested against FOREIGN, so the line a lane prints (at its default cap) must be in it
+const inForeign = (line, cap) => assert.ok(FOREIGN.includes(line.replace('after 1500 ms', 'after ' + cap + ' ms')), 'not in foreign-lines.mjs: ' + line);
+
 test('A2: FB32 noinline lane: a hung child is one "timed out" line', (t) => {
     need(t6, 'fb32NoinlineLane');
     const fails = [];
     hangRow(t, () => t6.fb32NoinlineLane(newCtx(), fails));
     assert.deepStrictEqual(fails, ['T6 FB32 noinline: child timed out after 1500 ms (killed by SIGKILL) -- fail closed']);
+    inForeign(fails[0], 180000);
 });
 
 test('A2: FB64 noinline lane: a hung child is one "timed out" line', (t) => {
@@ -80,6 +86,7 @@ test('A2: FB64 noinline lane: a hung child is one "timed out" line', (t) => {
     const fails = [];
     hangRow(t, () => t6.fb64NoinlineLane(newCtx(), fails));
     assert.deepStrictEqual(fails, ['T6 FB64 noinline: child timed out after 1500 ms (killed by SIGKILL) -- fail closed']);
+    inForeign(fails[0], 180000);
 });
 
 test('A2: T7 frame-pin lane: a hung child is one "timed out" line', { skip: T7_SKIP }, async (t) => {
@@ -87,6 +94,7 @@ test('A2: T7 frame-pin lane: a hung child is one "timed out" line', { skip: T7_S
     need(t7, 'framePinLane');
     const fails = hangRow(t, () => t7.framePinLane(newCtx()));
     assert.deepStrictEqual(fails, ['T7 frame-pin lane: child timed out after 1500 ms (killed by SIGKILL) -- fail closed']);
+    inForeign(fails[0], 300000);
 });
 
 // ---- A3: the d8 grandchild, faked ---------------------------------------------
@@ -109,7 +117,7 @@ const CLEAN_OUT = [
 const CLEAN = "cat <<'EOF'\n" + CLEAN_OUT.join('\n') + '\nEOF';
 const SILENT_OK = 'exit 0';
 const SILENT_3 = 'exit 3';
-const SLEEP = 'exec sleep 600';   // exec: the cap's SIGKILL hits the sleep itself, no orphan
+const SLEEP = 'exec sleep ' + LIFE / 1000;   // exec: the cap's SIGKILL hits the sleep itself, no orphan
 
 // A fake pointer-compressed d8: `inl` / `noinl` are the shell text of the two runs.
 // Each start appends one line (its argv) to the log.
@@ -185,6 +193,13 @@ test('A3: d8 prints two lines and exits 3: the line carries the tail', { skip: S
     assert.deepStrictEqual(fails, [INL + 'd8 exited 3: l1 | l2 -- fail closed']);
     noRecord(ctx, 'fb64D8');
     assert.equal(fake.starts().length, 1, 'the second run must not start');
+});
+
+test('A3: d8 writes its reason only to stderr and exits 3: the line carries it', { skip: SH_SKIP }, (t) => {
+    need(t6, 'fb64D8Lane');
+    const { ctx, fails } = d8Row(fakeD8(t, 'echo why >&2\nexit 3'));
+    assert.deepStrictEqual(fails, [INL + 'd8 exited 3: why -- fail closed']);
+    noRecord(ctx, 'fb64D8');
 });
 
 test('A3: d8 is not executable: one inlined "spawn error EACCES" line', { skip: SH_SKIP }, (t) => {
@@ -444,6 +459,7 @@ test('bd: FB32 and FB64 noinline lanes: a child that dies by SIGKILL is "exited 
         'T6 FB32 noinline: child exited null (signal SIGKILL) -- fail closed: ',
         'T6 FB64 noinline: child exited null (signal SIGKILL) -- fail closed: ',
     ]);
+    for (const f of fails) inForeign(f);
 });
 
 test('bd: T7 frame-pin lane: a child that dies by SIGKILL is "exit null signal SIGKILL", not a timeout', { skip: T7_SKIP }, async (t) => {

@@ -623,8 +623,11 @@ function fb1024SabRow(ctx, F) {
 // r_min (A17 probe, REPORTED: 2026-11-10, Apple M4 Pro, node 26.8.2, load1 4.2-12.5, PRELIMINARY,
 // 9 runs): the reread control with H = 64 failed open 3.8e-3..5.7e-3 per control call idle and
 // 9.0e-4..3.2e-3 with 12-24 busy threads; r_min = 9.0e-4 per control call (the worst). Dwell (3 runs
-// each): H = 64 44-49%, the old writer 0.2-0.5%. The hosted rate with the held writer is PENDING (the
-// next hosted push). The old writer again, by compile tier (P3, REPORTED: 2026-12-29, same Mac, node 26.8.2,
+// each): H = 64 44-49%, the old writer 0.2-0.5%. Hosted rows with the held writer (REPORTED, hosted runs
+// 2026-11-13..12-28): ubuntu 460 rows / 280 legs, dwell 72,578-131,168, mixed 17-20; macOS 287 rows / 207
+// legs, dwell 61,522-116,627, mixed 3-20. 0 of the 747 rows were under a bar; 745 needed 1 chunk, 2 macOS
+// rows needed 2. The hosted per-call fail-open rate was not extracted from those runs.
+// The old writer again, by compile tier (P3, REPORTED: 2026-12-29, same Mac, node 26.8.2,
 // load1 3.67, PRELIMINARY, 10 processes per arm; -1 reads of 200,000): default flags 1,224..9,789 (18-20
 // bursts mixed); --no-maglev --no-turbofan 20,340..35,419; --no-sparkplug --no-maglev --no-turbofan
 // 24,145..34,831 (both: 10 / 10 processes over the floor, 20 / 20 bursts mixed). End to end (P4, REPORTED:

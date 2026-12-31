@@ -21,6 +21,7 @@ import * as C from './torture/controls.mjs';
 import { LANE_NAMES, LANE_SIGNED } from './torture/harness.mjs';
 import { parseNightlyCycles } from './nightly/soak-lane.mjs';
 import { childDiag } from './fixtures/child-diag.mjs';
+import { FOREIGN } from './fixtures/foreign-lines.mjs';
 
 // Captured FAIL blocks (line 0 = "FAIL <tier>", then the two-space-indented fail lines).
 const FIX = {
@@ -128,8 +129,8 @@ const expectOf = (name) => {
 const withLine = (name, line) => { const L = FIX[name].slice(); L.splice(1, 0, '  ' + line); return L.join('\n') + '\n'; };
 
 // U1/U2: named timeout first, then spawn error, then signal.
-function capped(args, env, cap) {
-    const r = spawnSync(process.execPath, args, { env, encoding: 'utf8', timeout: cap, maxBuffer: 1 << 26 });
+function capped(args, env, cap, bin = process.execPath) {
+    const r = spawnSync(bin, args, { env, encoding: 'utf8', timeout: cap, maxBuffer: 1 << 26 });
     if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after ' + cap + ' ms');
     assert.strictEqual(r.error, undefined, 'spawn error: ' + (r.error && r.error.message));
     assert.strictEqual(r.signal, null, 'killed by signal ' + r.signal);
@@ -141,22 +142,12 @@ function childEnv(extra) {
     return { ...env, ...extra };
 }
 
-// Foreign lines: a grandchild / lane failure that is NOT the control's own reason.
-// HEAD form and the coming G2 form of the timeout line are both listed.
-const FOREIGN = [
-    'T6 FB64 noinline: child spawn error ETIMEDOUT spawnSync node ETIMEDOUT (timeout 180000 ms, signal SIGTERM) -- fail closed',
-    'T6 FB32 noinline: child spawn error ETIMEDOUT spawnSync node ETIMEDOUT (timeout 180000 ms, signal SIGTERM) -- fail closed',
-    'T7: frame-pin lane child spawn error ETIMEDOUT spawnSync node ETIMEDOUT (timeout 300000 ms, signal SIGTERM) -- fail closed',
-    'T6 FB64 noinline: child timed out after 180000 ms (killed by SIGTERM) -- fail closed',
-    'T6 FB32 noinline: child timed out after 180000 ms (killed by SIGTERM) -- fail closed',
-    'T7: frame-pin lane child timed out after 300000 ms (killed by SIGTERM) -- fail closed',
-    'T6 FB64 noinline: timed out after 180000 ms',
-    'T6 FB64 noinline: child exited 70 -- fail closed: ',
-    'T6 FB1024 img: lanes threw TypeError: x is not a function',
-    'T7: FastBit64 retention row threw TypeError: x is not a function'
-];
 
 describe('A1 matcher: every non-cheap control carries an exclusive expect', () => {
+    it('FOREIGN is frozen and holds no line of a SIGTERM cap', () => {
+        assert.ok(Object.isFrozen(FOREIGN));
+        assert.deepStrictEqual(FOREIGN.filter((f) => /SIGTERM|ETIMEDOUT/.test(f)), []);
+    });
     for (const name of NAMES) {
         it(name + ': expect is a RegExp and matches its own captured FAIL block (+ MEASURE preamble)', { timeout: 60000 }, () => {
             const e = expectOf(name);
@@ -299,7 +290,8 @@ describe('A1 matcher: every non-cheap control carries an exclusive expect', () =
         for (const n of NAMES) assert.strictEqual(expectOf(n).flags, '', n + ' flags');
     });
     it('az C6: a foreign indented line BEFORE the FAIL line is rejected (5/5)', { timeout: 60000 }, () => {
-        const line = '  T6 FB64 noinline lane: child spawn error ETIMEDOUT (timeout 180000 ms, signal SIGTERM) -- fail closed';
+        const line = '  ' + FOREIGN[0];
+        assert.match(line, /timed out/);
         let n = 0;
         for (const name of NAMES) {
             assert.ok(hit(expectOf(name), block(name)), name + ' own block rejected (control)');
@@ -379,15 +371,23 @@ describe('A4 census', () => {
 
 // ---------------------------------------------------------------------------
 // A2 runner cap (V8 >= 11): soak-stash cannot finish in 2000 ms.
-// The two mapper-dedup rows run on every Node: a --require hook stops the child
+// The mapper-dedup rows run on every Node: a --require hook stops the child
 // before torture.mjs starts. mapper-dedup is T4 only (no d8, no nodeFlags), so the
 // runner never skips it, and an unhooked child ends by itself.
 // ---------------------------------------------------------------------------
-function runHooked(dir, body, env) {
+function hookEnv(dir, body, env, control = 'mapper-dedup') {
     const hook = join(dir, 'hook.cjs');
-    writeFileSync(hook, "if (process.env.TORTURE_CONTROL === 'mapper-dedup') {\n" + body + '\n}\n');
-    return capped([...TORTURE_FLAGS, RUNNER, 'mapper-dedup'], childEnv({ NODE_OPTIONS: '--require=' + JSON.stringify(hook), ...env }), 60000);
+    writeFileSync(hook, "if (process.env.TORTURE_CONTROL === '" + control + "') {\n" + body + '\n}\n');
+    return childEnv({ NODE_OPTIONS: '--require=' + JSON.stringify(hook), ...env });
 }
+const HOOKED = [...TORTURE_FLAGS, RUNNER, 'mapper-dedup'];
+const runHooked = (dir, body, env, control) => capped(HOOKED, hookEnv(dir, body, env, control), 60000);
+// the bounded wait only keeps torture.mjs from starting first
+const SELF_KILL = "process.kill(process.pid, 'SIGKILL');\nAtomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);";
+// 120 indented lines, then one unindented (a fail block, then a MEASURE line)
+const markedLines = (pad) => [...Array.from({ length: 120 }, (_, i) => '  MARK ' + i + pad), 'MEASURE MARK 120' + pad];
+const writeThen = (lines, end) => "require('node:fs').writeFileSync(2, " + JSON.stringify(lines.join('\n') + '\n') + ');\n' + end;
+const printedLines = (text) => text.split('\n').filter((l) => l.startsWith('  stderr: ') && l.includes('MARK ')).map((l) => l.slice(10));
 describe('A2 controls-runner cap', () => {
     it('FASTBIT_CONTROL_CAP_MS=2000 soak-stash -> named "timed out after 2000 ms -> BAD", exit 1, wall < 15000', { skip: OLD_V8, timeout: 130000 }, () => {
         const t0 = Date.now();
@@ -432,12 +432,55 @@ describe('A2 controls-runner cap', () => {
     it('a control child that dies by SIGKILL before the cap is "killed by signal SIGKILL", not a timeout', { timeout: 70000 }, () => {
         const dir = mkdtempSync(join(tmpdir(), 'fb-cap-kill-'));
         try {
-            // the bounded wait only keeps torture.mjs from starting first
-            const r = runHooked(dir, "process.kill(process.pid, 'SIGKILL');\nAtomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);", {});
+            const r = runHooked(dir, SELF_KILL, {});
             assert.match(r.stderr, /^\[control mapper-dedup\] killed by signal SIGKILL -> BAD$/m, childDiag(r));
             assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
         } finally { rmSync(dir, { recursive: true, force: true }); }
     });
+    for (const [how, end, verdict] of [
+        ['exits 1', 'process.exit(1);', 'exit=1 tiers=T4 -> BAD'],
+        ['dies by SIGKILL', SELF_KILL, 'killed by signal SIGKILL -> BAD']
+    ]) {
+        it('a BAD control child that writes 121 stderr lines and ' + how + ': the runner prints every line, in order', { timeout: 70000 }, () => {
+            const dir = mkdtempSync(join(tmpdir(), 'fb-bad-stderr-'));
+            try {
+                const lines = markedLines('');
+                const r = runHooked(dir, writeThen(lines, end), {});
+                assert.ok(r.stderr.includes('[control mapper-dedup] ' + verdict + '\n'), childDiag(r));
+                assert.deepStrictEqual(printedLines(r.stderr), lines);
+                assert.ok(!r.stderr.includes('more)'), childDiag(r));
+                assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
+            } finally { rmSync(dir, { recursive: true, force: true }); }
+        });
+    }
+    // The pipe is full until the reader wakes, so a runner that ends by process.exit loses the rest. A runner that
+    // starts after the reader woke can only hide that, never fail a correct one.
+    it('a slow reader of the runner stderr still gets every line and the closing line', { skip: process.platform === 'win32' ? 'win32: needs /bin/sh' : false, timeout: 70000 }, () => {
+        const dir = mkdtempSync(join(tmpdir(), 'fb-bad-stderr-'));
+        try {
+            const lines = markedLines(' ' + 'x'.repeat(4000));
+            const sh = '"$@" 2>&1 >/dev/null | { sleep 3; cat; }';
+            const r = capped(['-c', sh, 'sh', process.execPath, ...HOOKED], hookEnv(dir, writeThen(lines, 'process.exit(1);'), {}), 60000, '/bin/sh');
+            const got = printedLines(r.stdout);
+            assert.strictEqual(got.length, lines.length, 'lines that arrived; last: ' + r.stdout.slice(-80));
+            assert.ok(got.every((l, i) => l === lines[i]), 'a line was cut or out of order');
+            assert.match(r.stdout, /\n\d+ control\(s\) misbehaved\n$/);
+        } finally { rmSync(dir, { recursive: true, force: true }); }
+    });
+    for (const [how, end, verdict] of [
+        ['exits 1', 'process.exit(1);', 'exit=1 -> BAD'],
+        ['dies by SIGKILL', SELF_KILL, 'killed by signal SIGKILL -> BAD']
+    ]) {
+        it('the does-not-exist probe that ' + how + ' is BAD and its stderr is printed', { timeout: 70000 }, () => {
+            const dir = mkdtempSync(join(tmpdir(), 'fb-bad-stderr-'));
+            try {
+                const r = runHooked(dir, writeThen(['MARK probe'], end), {}, 'does-not-exist');
+                assert.ok(r.stderr.includes('[control does-not-exist] ' + verdict + '\n'), childDiag(r));
+                assert.deepStrictEqual(printedLines(r.stderr), ['MARK probe']);
+                assert.strictEqual(r.status, 1, 'want exit 1; ' + childDiag(r));
+            } finally { rmSync(dir, { recursive: true, force: true }); }
+        });
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -576,12 +619,12 @@ describe('bc fb64-sab-flip expect', () => {
 describe('bc childDiag shows the whole stderr', () => {
     it('the foreign line is in childDiag(r) and is cut off by a 600-character tail', () => {
         const child = readFileSync(join(HERE, 'fixtures', 'controls-bad-stderr.txt'), 'utf8');
-        const rows = C.failBlockLines(child);
-        assert.strictEqual(rows.length, 29, '1 foreign line + 28 rows');
-        const foreign = rows[0];
+        const rows = C.badStderrLines(child);
+        assert.strictEqual(rows.length, 30, 'FAIL T6 + 1 foreign line + 28 rows');
+        const foreign = rows[1];
         assert.ok(foreign.startsWith('  T6 FB64 d8: '), foreign);
         const text = '[control bop-box] exit=1 tiers=T6 -> BAD\n  stderr tail: ' + child.split('\n').slice(-6).join(' | ') + '\n' +
-            rows.map((l) => '  fail: ' + l).join('\n') + '\n';
+            rows.map((l) => '  stderr: ' + l).join('\n') + '\n';
         const d = childDiag({ status: 1, signal: null, stderr: text });
         assert.ok(d.includes(foreign), 'childDiag lost the foreign line');
         assert.ok(d.includes(text), 'childDiag does not carry the complete stderr');

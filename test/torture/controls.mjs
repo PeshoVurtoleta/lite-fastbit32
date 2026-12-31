@@ -769,16 +769,16 @@ export function cheapNoExpect(table) {
     return Object.keys(table).filter((n) => table[n].cheap === true && !(table[n].expect instanceof RegExp));
 }
 
-// az-d8 TASK 4: the fail-block lines of a BAD control's stderr -- every line
-// matching /^  \S/ (torture.mjs prints each tier's fail reasons indented two
-// spaces under "FAIL <tier>"), in order, capped at `max` with a final
-// "(+K more)" entry when cut. The stderr tail alone hid the one foreign
-// "T6 FB64 d8: ..." line that made bop-box BAD. Cold path (runner BAD branch).
+// The lines controls-runner prints of a BAD child's stderr: all of them, in order
+// (the 6-line tail alone hid a foreign fail line, and an `optimized` lane shows only
+// in an unindented MEASURE line), without the empty string after a final newline.
+// Over `max` lines: the first `max`, then "(+K more)". Cold path (runner BAD branch).
 // A non-string stderr or a max that is not an integer >= 0 throws.
-export function failBlockLines(stderr, max = 40) {
-    if (typeof stderr !== 'string') throw new TypeError('failBlockLines: stderr must be a string, got ' + typeof stderr);
-    if (!Number.isInteger(max) || max < 0) throw new RangeError('failBlockLines: max must be an integer >= 0, got ' + max);
-    const lines = stderr.split('\n').filter((l) => /^  \S/.test(l));
+export function badStderrLines(stderr, max = 2000) {
+    if (typeof stderr !== 'string') throw new TypeError('badStderrLines: stderr must be a string, got ' + typeof stderr);
+    if (!Number.isInteger(max) || max < 0) throw new RangeError('badStderrLines: max must be an integer >= 0, got ' + max);
+    const lines = stderr.split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
     if (lines.length <= max) return lines;
     const out = lines.slice(0, max);
     out.push('(+' + (lines.length - max) + ' more)');

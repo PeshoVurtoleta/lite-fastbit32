@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import * as C from './torture/controls.mjs';
 import { checkControlsLog } from './nightly/soak-lane.mjs';
+import { FOREIGN } from './fixtures/foreign-lines.mjs';
 
 const NAME = 'fb64-d8-unoptimized';
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -43,20 +44,6 @@ const expectOf = () => {
     assert.ok(c.expect instanceof RegExp, 'no RegExp expect: any failure would read ok');
     return c.expect;
 };
-
-// Same FOREIGN list as ControlsExpect.test.mjs (a grandchild / lane failure that is not the control's own reason).
-const FOREIGN = [
-    'T6 FB64 noinline: child spawn error ETIMEDOUT spawnSync node ETIMEDOUT (timeout 180000 ms, signal SIGTERM) -- fail closed',
-    'T6 FB32 noinline: child spawn error ETIMEDOUT spawnSync node ETIMEDOUT (timeout 180000 ms, signal SIGTERM) -- fail closed',
-    'T7: frame-pin lane child spawn error ETIMEDOUT spawnSync node ETIMEDOUT (timeout 300000 ms, signal SIGTERM) -- fail closed',
-    'T6 FB64 noinline: child timed out after 180000 ms (killed by SIGTERM) -- fail closed',
-    'T6 FB32 noinline: child timed out after 180000 ms (killed by SIGTERM) -- fail closed',
-    'T7: frame-pin lane child timed out after 300000 ms (killed by SIGTERM) -- fail closed',
-    'T6 FB64 noinline: timed out after 180000 ms',
-    'T6 FB64 noinline: child exited 70 -- fail closed: ',
-    'T6 FB1024 img: lanes threw TypeError: x is not a function',
-    'T7: FastBit64 retention row threw TypeError: x is not a function'
-];
 
 describe('bb-g A2: CONTROLS[fb64-d8-unoptimized].expect', () => {
     it('is registered: non-cheap, tiers [T6], d8: true, listed in CONTROL_NAMES and D8_CONTROL_NAMES', () => {
@@ -225,6 +212,9 @@ describe('bb-g A5: d8Probe parity with the HEAD skip strings', () => {
                 assert.equal(p.skip, 'd8 at ' + bin + ' is not a pointer-compressed build (v8_build_config.json pointer_compression=' + JSON.parse(v) + ')'); // mutant: truthy test
             } finally { rmSync(dir, { recursive: true, force: true }); }
         }
+    });
+    it("(f) FASTBIT_D8 = '' reads as unset: the same bin and skip", async () => {
+        assert.deepEqual(await probe({ FASTBIT_D8: '' }), await probe({}));                       // mutant: ?? for ||
     });
 });
 

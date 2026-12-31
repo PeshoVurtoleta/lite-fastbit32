@@ -8,9 +8,9 @@
 // A control may also carry `expect` (a RegExp): its stderr must match it, so a
 // control that must fail for ONE reason cannot pass by failing for another.
 // Every non-cheap control carries one (controls.mjs nonCheapNoExpect).
-// A BAD control (either BAD branch) also prints, after its stderr tail, one
-// "fail:" line per fail-block line of its stderr (controls.mjs: the /^  \S/
-// lines, capped at 40 + "(+K more)"), so a foreign fail line shows.
+// A BAD child (a control or the does-not-exist probe) also prints its stderr: the
+// 6-line tail, then every line as "  stderr: <line>" (controls.mjs badStderrLines:
+// the first 2000, then "(+K more)"), so a foreign fail line shows.
 // A control may carry `nodeFlags` (an array): appended after NODE_FLAGS for its
 // child only (t7-frame-pin: --jitless).
 //
@@ -58,7 +58,7 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { CONTROLS, CONTROL_NAMES, CONTROL_CAP_MS, SOAK_SEGMENTS, controlCapMs, failBlockLines } from './controls.mjs';
+import { CONTROLS, CONTROL_NAMES, CONTROL_CAP_MS, SOAK_SEGMENTS, controlCapMs, badStderrLines } from './controls.mjs';
 import { t6Floor } from './harness.mjs';
 import { d8Probe } from './d8-probe.mjs';
 
@@ -109,6 +109,13 @@ function spawnFailure(res, cap) {
     return null;
 }
 
+function printStderr(res) {
+    const stderr = res.stderr || '';
+    if (stderr === '') return;
+    console.error('  stderr tail: ' + stderr.split('\n').slice(-6).join(' | '));
+    for (const l of badStderrLines(stderr)) console.error('  stderr: ' + l);
+}
+
 let T6_SKIP;
 try {
     T6_SKIP = t6Floor(process.versions.v8);
@@ -140,8 +147,7 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
     if (spawnBad !== null) {
         bad++;
         console.error('[control ' + name + '] ' + spawnBad + ' -> BAD');
-        if (stderr) console.error('  stderr tail: ' + stderr.split('\n').slice(-6).join(' | '));
-        for (const l of failBlockLines(stderr)) console.error('  fail: ' + l);
+        printStderr(res);
         continue;
     }
     const code = res.status;
@@ -152,8 +158,7 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
     if (!ok) {
         bad++;
         console.error('  expected exit 1 with "FAIL <tier>" for EVERY one of ' + control.tiers.join(',') + (missing.length ? ' (missing: ' + missing.join(',') + ')' : '') + (expectOk ? '' : ' and stderr matching ' + control.expect));
-        if (stderr) console.error('  stderr tail: ' + stderr.split('\n').slice(-6).join(' | '));
-        for (const l of failBlockLines(stderr)) console.error('  fail: ' + l);
+        printStderr(res);
     }
 }
 
@@ -165,20 +170,25 @@ for (const name of ARGS.length > 0 ? ARGS : CONTROL_NAMES) {
     if (spawnBad !== null) {
         bad++;
         console.error('[control does-not-exist] ' + spawnBad + ' -> BAD');
+        printStderr(res);
     } else {
         const ok = res.status === 2;
         console.error('[control does-not-exist] exit=' + res.status + ' -> ' + (ok ? 'ok (exit 2)' : 'BAD'));
-        if (!ok) bad++;
+        if (!ok) {
+            bad++;
+            printStderr(res);
+        }
     }
 }
 
+// a natural end, not process.exit: that can drop a pending pipe write
 if (bad === 0) {
     const skips = [];
     if (t6Skipped > 0) skips.push(t6Skipped + ' T6 controls skipped: V8 ' + process.versions.v8 + ' < 14');
     if (d8Skipped > 0) skips.push(d8Skipped + ' d8 controls skipped: no pointer-compressed d8');
     console.log(skips.length > 0 ? 'controls ok (' + skips.join('; ') + ')' : 'controls ok');
-    process.exit(0);
+    process.exitCode = 0;
 } else {
     console.error(bad + ' control(s) misbehaved');
-    process.exit(1);
+    process.exitCode = 1;
 }

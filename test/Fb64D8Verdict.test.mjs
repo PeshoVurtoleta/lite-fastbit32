@@ -1,5 +1,5 @@
 // test/Fb64D8Verdict.test.mjs -- unit az-d8, batch B3. The FastBit64 d8 lane verdict
-// (test/torture/fb64-d8-verdict.mjs), failBlockLines (controls.mjs) and the `  fail: `
+// (test/torture/fb64-d8-verdict.mjs), badStderrLines (controls.mjs) and the `  stderr: `
 // runner print. Every expected string is derived from PLAN-d8 TASK 2 / TASK 4 and from the
 // b5526ac t6-alloc.mjs:1152-1162 fail strings, written out by hand below (not from the new code).
 // DETERMINISTIC rows plus two live d8 rows that SKIP with a named reason when there is no
@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 
 import { fb64D8Statuses, fb64D8Verdict } from './torture/fb64-d8-verdict.mjs';
-import { failBlockLines } from './torture/controls.mjs';
+import { badStderrLines } from './torture/controls.mjs';
 import { d8Probe } from './torture/d8-probe.mjs';
 
 const KEYS = ['read-pre', 'read-post', 'store-pre', 'store-post', 'mutator-pre', 'mutator-post', 'probe-tf', 'probe-interp'];
@@ -180,43 +180,37 @@ test('teeth: the --no-turbo-inlining status gate -- an unverified window fails w
     assert.equal(fb64D8Verdict(INL, run({}, OK.slice(1)), false).length, 1);
 });
 
-// ---- failBlockLines (controls.mjs) ---------------------------------------------------------------
-test('failBlockLines: the fixture yields its one foreign T6 FB64 d8 line (first, indentation not required)', () => {
-    const got = failBlockLines(BAD_STDERR);
-    assert.ok(Array.isArray(got));
-    const foreign = got.filter((l) => l.includes('T6 FB64 d8: inlined lane read scavenges='));
-    assert.equal(foreign.length, 1);
-    assert.match(foreign[0], /store scavenges=10/);
-    assert.equal(got.filter((l) => l.includes('T6 B/op: SIGNED lane 0 = 16.000 B/op')).length, 1);
-    assert.ok(!got.some((l) => l.startsWith('FAIL T6')), 'the unindented FAIL line is not a block line');
+// ---- badStderrLines (controls.mjs) ---------------------------------------------------------------
+test('badStderrLines: every line of the fixture in order, exactly at the cap with no marker', () => {
+    const got = badStderrLines(BAD_STDERR, 30);
+    assert.equal(got.length, 30);
+    assert.equal(got.join('\n') + '\n', BAD_STDERR);
+    assert.equal(got[0], 'FAIL T6');
+    assert.match(got[1], /^  T6 FB64 d8: inlined lane read scavenges=0, store scavenges=10, /);
 });
 
-test('failBlockLines: the fixture has 29 indented lines; a cap of 5 keeps 5 and a (+24 more) marker', () => {
-    const all = BAD_STDERR.split('\n').filter((l) => /^  \S/.test(l));
-    assert.equal(all.length, 29);
-    assert.equal(failBlockLines(BAD_STDERR, 29).length, 29);      // exactly at the cap: no marker
-    assert.ok(!failBlockLines(BAD_STDERR, 29).some((l) => /more\)/.test(l)));
-    const cut = failBlockLines(BAD_STDERR, 5);
-    assert.equal(cut.length, 6);
-    assert.match(cut[5], /\(\+24 more\)/);
-    assert.ok(cut[0].includes('T6 FB64 d8: inlined lane read scavenges='));
+test('badStderrLines: over the cap, the first lines and a (+K more) marker; the default cap is 2000', () => {
+    const cut = badStderrLines(BAD_STDERR, 5);
+    assert.deepEqual(cut, [...BAD_STDERR.split('\n').slice(0, 5), '(+25 more)']);
+    const long = badStderrLines('l\n'.repeat(2001));
+    assert.equal(long.length, 2001);
+    assert.equal(long[2000], '(+1 more)');
 });
 
-test('failBlockLines: no indented line -> empty', () => {
-    assert.deepEqual(failBlockLines('MEASURE x\nFAIL T6\n'), []);
-    assert.deepEqual(failBlockLines(''), []);
-    // az-d8 review B NIT (m6-m8): only a 2-space indent + non-space is a fail line; bad input fails closed
-    assert.deepEqual(failBlockLines('    at x\n\tT\n   \n  \tz\n'), []);
-    assert.throws(() => failBlockLines(null), { name: 'TypeError', message: /^failBlockLines: stderr must be a string/ });
-    for (const m of [-1, NaN, 1.5, '5', null, Infinity]) assert.throws(() => failBlockLines('', m), RangeError);
+test('badStderrLines: only the empty string after a final newline is dropped; bad input fails closed', () => {
+    assert.deepEqual(badStderrLines('a\n\n'), ['a', '']);
+    assert.deepEqual(badStderrLines('a'), ['a']);
+    assert.deepEqual(badStderrLines(''), []);
+    assert.throws(() => badStderrLines(null), { name: 'TypeError', message: /^badStderrLines: stderr must be a string/ });
+    for (const m of [-1, NaN, 1.5, '5', null, Infinity]) assert.throws(() => badStderrLines('', m), RangeError);
 });
 
-test('controls-runner.mjs prints `  fail: ` in exactly 2 BAD branches (source count; 0 on the old runner)', () => {
-    const code = RUNNER_SRC.split('\n').filter((l) => !/^\s*\/\//.test(l));
-    const hits = code.filter((l) => l.includes('  fail: '));
-    assert.equal(hits.length, 2, hits.join('\n'));
-    assert.ok(hits.every((l) => l.includes('failBlockLines') || /console\.error/.test(l)));
-    assert.ok(RUNNER_SRC.includes('failBlockLines'));
+test('controls-runner.mjs prints the child stderr in each of its 4 BAD branches (source count)', () => {
+    const code = RUNNER_SRC.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n');
+    const count = (s) => code.split(s).length - 1;
+    assert.equal(count('bad++'), 4);
+    assert.equal(count('  printStderr(res);'), 4);
+    assert.equal(count("'  stderr: '"), 1);
 });
 
 // az-d8 review A NIT (M3b), bb-g KEEP: the registry control fb64-d8-unoptimized now proves a dropped verdict call
