@@ -157,7 +157,7 @@ function skipRun(names) {
     const missing = join(tmpdir(), 'fb1024d8-definitely-missing', 'd8');
     const env = { ...process.env, FASTBIT_D8: missing };
     for (const k of ['NODE_OPTIONS', 'TORTURE_SEED', 'TORTURE_CONTROL', 'TORTURE_FAST', 'FASTBIT_CONTROL_CAP_MS', 'FASTBIT_CRASH_SCRIPT', 'FASTBIT_CRASH_MARK']) delete env[k];
-    const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, ...names], { env, encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 });
+    const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, ...names], { env, encoding: 'utf8', timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 1 << 26 });
     assert.strictEqual(r.status, 0, 'exit ' + r.status + ' signal ' + r.signal + ': ' + r.stderr);
     const reason = 'no d8 on this host (' + missing + '; set FASTBIT_D8 or install jsvu v8)';
     const skips = r.stderr.split('\n').filter((l) => /\] SKIP /.test(l));

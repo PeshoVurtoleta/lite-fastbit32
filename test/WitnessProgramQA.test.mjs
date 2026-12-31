@@ -65,7 +65,7 @@ describe('C-11 qa: HOT slot warm-up count at the WARM_CELLS boundary and on foil
       delete env.NODE_OPTIONS;
       delete env.NODE_V8_COVERAGE;
       const r = spawnSync(process.execPath, ['--import', COUNT_NOW, RUN_ONE, JSON.stringify(c.spec)],
-        { cwd: ROOT, encoding: 'utf8', timeout: 60000, env });
+        { cwd: ROOT, encoding: 'utf8', timeout: 60000, killSignal: 'SIGKILL', env });
       assert.equal(r.signal, null, 'child not killed (timeout/hang)');
       assert.equal(r.status, 0, 'child exit code (stderr: ' + r.stderr + ')');
       const m = /^COUNT_NOW performance\.now (\d+)$/m.exec(r.stderr);

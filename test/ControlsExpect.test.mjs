@@ -130,7 +130,7 @@ const withLine = (name, line) => { const L = FIX[name].slice(); L.splice(1, 0, '
 
 // U1/U2: named timeout first, then spawn error, then signal.
 function capped(args, env, cap, bin = process.execPath) {
-    const r = spawnSync(bin, args, { env, encoding: 'utf8', timeout: cap, maxBuffer: 1 << 26 });
+    const r = spawnSync(bin, args, { env, encoding: 'utf8', timeout: cap, killSignal: 'SIGKILL', maxBuffer: 1 << 26 });
     if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after ' + cap + ' ms');
     assert.strictEqual(r.error, undefined, 'spawn error: ' + (r.error && r.error.message));
     assert.strictEqual(r.signal, null, 'killed by signal ' + r.signal);

@@ -227,7 +227,7 @@ test('bc U1 a control child prints the SAB MEASURE lines last, unindented, insid
     delete env.NODE_OPTIONS;
     delete env.TORTURE_SEED;
     const r = spawnSync(process.execPath, ['--allow-natives-syntax', '--expose-gc', '--min-semi-space-size=4', '--max-semi-space-size=4',
-        fileURLToPath(new URL('./torture.mjs', import.meta.url))], { env, encoding: 'utf8', timeout: 120000, maxBuffer: 1 << 26 });
+        fileURLToPath(new URL('./torture.mjs', import.meta.url))], { env, encoding: 'utf8', timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 1 << 26 });
     if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after 120000 ms');
     assert.equal(r.error, undefined, 'spawn error: ' + (r.error && r.error.message));
     assert.equal(r.status, 1, childDiag(r));

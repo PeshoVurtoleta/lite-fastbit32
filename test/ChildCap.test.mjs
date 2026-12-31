@@ -96,19 +96,19 @@ test('childReason: a 300 ms cap kill is named first (U1)', T, () => {
   assert.equal(childReason(r, 300), 'timed out after 300 ms (killed by SIGTERM)');
 });
 test('childReason: ENOENT is a named spawn error', T, () => {
-  const r = spawnSync('/nonexistent/fb32-childcap', [], { timeout: 20000, encoding: 'utf8' });
+  const r = spawnSync('/nonexistent/fb32-childcap', [], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8' });
   assert.equal(r.error && r.error.code, 'ENOENT');
   assert.match(childReason(r, 20000), /^spawn error ENOENT /);
 });
 test('childReason: a self-SIGKILL is not the cap', T, () => {
-  const r = spawnSync(NODE, ['-e', "process.kill(process.pid,'SIGKILL')"], { timeout: 20000, encoding: 'utf8', env: baseEnv({}) });
+  const r = spawnSync(NODE, ['-e', "process.kill(process.pid,'SIGKILL')"], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8', env: baseEnv({}) });
   named(r, 20000, 'self-SIGKILL child');
   assert.equal(r.signal, 'SIGKILL');
   assert.equal(childReason(r, 20000), 'killed by SIGKILL (not the cap)');
 });
 test('childReason: exit 3 and exit 0 give the empty reason', T, () => {
   for (const code of [0, 3]) {
-    const r = spawnSync(NODE, ['-e', `process.exit(${code})`], { timeout: 20000, encoding: 'utf8', env: baseEnv({}) });
+    const r = spawnSync(NODE, ['-e', `process.exit(${code})`], { timeout: 20000, killSignal: 'SIGKILL', encoding: 'utf8', env: baseEnv({}) });
     named(r, 20000, `exit ${code} child`);
     assert.equal(r.status, code);
     assert.equal(childReason(r, 20000), '');

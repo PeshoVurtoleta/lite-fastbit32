@@ -71,7 +71,7 @@ function cleanEnv(extra) {
 }
 const CAP_MS = 20000;
 function seedsCli(extra) {
-    return spawnSync(process.execPath, [LANE, 'seeds'], { env: cleanEnv(extra), encoding: 'utf8', timeout: CAP_MS });
+    return spawnSync(process.execPath, [LANE, 'seeds'], { env: cleanEnv(extra), encoding: 'utf8', timeout: CAP_MS, killSignal: 'SIGKILL' });
 }
 // G3 F8 (U1 / U2): a capped child that was killed fails by name FIRST; then no spawn error and no signal, so an
 // exit-code row can never pass on a hung, killed or unspawned child.
@@ -180,7 +180,7 @@ test('B1 CLI check: --cycles "" exits 1 (empty is never push volume)', () => {
     try {
         const f = join(dir, 't.log');
         writeFileSync(f, tortureLog({ d8: 'ran', entries: 4 })); // clean for 4096 cycles, so only the empty --cycles can fail it
-        const run = (cyc) => ran(spawnSync(process.execPath, [LANE, 'check', '--d8', 'ran', '--cycles', cyc, '--torture', f], { env: cleanEnv({}), encoding: 'utf8', timeout: CAP_MS }), CAP_MS);
+        const run = (cyc) => ran(spawnSync(process.execPath, [LANE, 'check', '--d8', 'ran', '--cycles', cyc, '--torture', f], { env: cleanEnv({}), encoding: 'utf8', timeout: CAP_MS, killSignal: 'SIGKILL' }), CAP_MS);
         const good = run('4096');
         assert.equal(good.status, 0, 'positive control'); // mutant: check broken for every input
         assert.match(good.stdout, /^check ok \(1 log\(s\)\)$/m);
@@ -667,7 +667,7 @@ test('bb-g A4 CLI check --controls: no --d8 exits 1 naming d8; --d8 ran|skip pic
             (skip ? 'controls ok (' + d8n.length + ' d8 controls skipped: no pointer-compressed d8)\n' : 'controls ok\n');
         const fRan = join(dir, 'ran.log'); writeFileSync(fRan, mk(false));
         const fSkip = join(dir, 'skip.log'); writeFileSync(fSkip, mk(true));
-        const run = (args) => ran(spawnSync(process.execPath, [LANE, 'check', ...args], { env: cleanEnv({}), encoding: 'utf8', timeout: CAP_MS }), CAP_MS);
+        const run = (args) => ran(spawnSync(process.execPath, [LANE, 'check', ...args], { env: cleanEnv({}), encoding: 'utf8', timeout: CAP_MS, killSignal: 'SIGKILL' }), CAP_MS);
         const g1 = run(['--d8', 'ran', '--controls', fRan]);
         assert.equal(g1.status, 0, 'positive control ran: ' + g1.stderr);
         const g2 = run(['--d8', 'skip', '--controls', fSkip]);

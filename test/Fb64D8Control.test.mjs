@@ -133,7 +133,7 @@ describe('bb-g A3: controls-runner prints a named d8 SKIP when there is no d8', 
             const missing = join(dir, 'no', 'such', 'd8');
             const env = { ...process.env, FASTBIT_D8: missing };
             for (const k of ['NODE_OPTIONS', 'TORTURE_SEED', 'TORTURE_CONTROL', 'TORTURE_FAST', 'FASTBIT_CONTROL_CAP_MS', 'FASTBIT_CRASH_SCRIPT', 'FASTBIT_CRASH_MARK']) delete env[k];
-            const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, NAME], { env, encoding: 'utf8', timeout: RUNNER_CAP_MS, maxBuffer: 1 << 26 });
+            const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, NAME], { env, encoding: 'utf8', timeout: RUNNER_CAP_MS, killSignal: 'SIGKILL', maxBuffer: 1 << 26 });
             if (r.error && r.error.code === 'ETIMEDOUT') assert.fail('timed out after ' + RUNNER_CAP_MS + ' ms');
             assert.strictEqual(r.error, undefined, 'spawn error: ' + (r.error && r.error.message));
             assert.strictEqual(r.signal, null, 'killed by signal ' + r.signal);

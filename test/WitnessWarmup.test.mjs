@@ -59,7 +59,7 @@ describe('witness warm-up: performance.now() call count per run-one spawn', () =
       assert.equal(want, c.pin);
 
       const r = spawnSync(process.execPath, ['--import', COUNT_NOW, RUN_ONE, JSON.stringify(c.spec)],
-        { cwd: ROOT, encoding: 'utf8', timeout: 10000 });
+        { cwd: ROOT, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL' });
       assert.equal(r.signal, null, 'child not killed (timeout/hang)');
       assert.equal(r.status, 0, 'child exit code (stderr: ' + r.stderr + ')');
       const m = /^COUNT_NOW performance\.now (\d+)$/m.exec(r.stderr);
@@ -89,7 +89,7 @@ describe('witness warm-up: warm-up passes feed no recorded raw / floor (stepped 
     delete env.NODE_V8_COVERAGE;
     const spec = slot('HOT', SLOT6, 3);
     const r = spawnSync(process.execPath, ['--import', STEP_NOW, RUN_ONE, JSON.stringify(spec)],
-      { cwd: ROOT, encoding: 'utf8', timeout: 10000, env });
+      { cwd: ROOT, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL', env });
     assert.equal(r.signal, null, 'child not killed (timeout/hang)');
     assert.equal(r.status, 0, 'child exit code (stderr: ' + r.stderr + ')');
     const res = JSON.parse(r.stdout.trim().split('\n').pop());

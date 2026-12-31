@@ -68,7 +68,7 @@ function runControl(name) {
     return spawnSync(process.execPath, [...TORTURE_FLAGS, ENTRY], {
         env: { ...childEnv(), TORTURE_CONTROL: name, TORTURE_FAST: '1' },
         encoding: 'utf8',
-        timeout: TORTURE_CAP_MS
+        timeout: TORTURE_CAP_MS, killSignal: 'SIGKILL'
     });
 }
 
@@ -95,7 +95,7 @@ describe('T6 control on this V8 (child torture.mjs, TORTURE_CONTROL=bop-box)', (
 // control still bites where T6 runs); on V8 11-13 it must skip, counted.
 describe('controls-runner bop-box on this V8 (child controls-runner.mjs)', () => {
     it('V8 >= 14: spawned and ok, no SKIP; V8 11-13: a counted named SKIP; exit 0 either way', { skip: RUNNER_SKIP }, () => {
-        const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, 'bop-box'], { env: childEnv(), encoding: 'utf8', timeout: RUNNER_CAP_MS });
+        const r = spawnSync(process.execPath, [...TORTURE_FLAGS, RUNNER, 'bop-box'], { env: childEnv(), encoding: 'utf8', timeout: RUNNER_CAP_MS, killSignal: 'SIGKILL' });
         assertNotTimedOut(r, RUNNER_CAP_MS);
         assert.strictEqual(r.error, undefined, 'spawn failed: ' + (r.error && r.error.message));
         assert.strictEqual(r.status, 0, 'want exit 0; ' + childDiag(r));
